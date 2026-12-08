@@ -72,6 +72,10 @@ pub fn zipfix_cache_dir() -> PathBuf {
 }
 
 pub fn config_path() -> PathBuf {
+    // 允许用环境变量指定配置目录：测试/多套配置时不去碰真实配置
+    if let Some(dir) = std::env::var_os("LNZIP_CONFIG_DIR") {
+        return PathBuf::from(dir).join("lnzip.ini");
+    }
     config_dir().join("lnzip.ini")
 }
 
@@ -107,9 +111,29 @@ pub fn pointer_global() -> Option<(f32, f32)> {
     Some((reply.root_x as f32, reply.root_y as f32))
 }
 
+/// 写配置前留一份上一版：`<name>.bak`。
+///
+/// 口令管理器条目和界面设置同在一个文件里，历史上真的被我误删过一次
+/// （测试时 rm 掉了 ini，条目全没了），所以每次写都保留上一版。
+fn backup_before_write(path: &Path) {
+    if !path.exists() {
+        return;
+    }
+    let bak = path.with_extension("ini.bak");
+    if std::fs::copy(path, &bak).is_ok() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&bak, std::fs::Permissions::from_mode(0o600));
+        }
+    }
+}
+
 /// 以 0600 权限原子写入（先写 tmp 再 rename），避免崩溃时留下半截配置。
 pub fn write_private(path: &Path, contents: &str) {
     use std::io::Write;
+    // 写之前留一份上一版（口令条目和设置在同一文件里，误写一次就全没了）
+    backup_before_write(path);
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -402,6 +426,8 @@ impl Settings {
         s
     }
 
+    /// 写配置：先留一份上一版（`lnzip.ini.bak`），再原子替换。
+    /// 口令管理器条目也在同一个文件里，误写/误删一次就全没了——这个备份是必须的。
     pub fn save(&self, path: &Path) {
         let existing = std::fs::read_to_string(path).unwrap_or_default();
         let mut out = String::new();
@@ -482,5 +508,45 @@ mod tests {
         assert_eq!(s.len(), 16, "{s}");
         assert_eq!(&s[4..5], "-");
         assert_eq!(&s[13..14], ":");
+    }
+}
+#[cfg(test)]
+mod config_tests {
+    use super::*;
+
+    #[test]
+    fn save_keeps_previous_version_as_bak() {
+        let dir = std::env::temp_dir().join(format!("lnzip-cfg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("lnzip.ini");
+
+        // 第一版：带一条口令条目
+        std::fs::write(&path, "[Passwords]\n0=demo\u{1f}demo\u{1f}deadbeef\n").unwrap();
+        let mut st = Settings::default();
+        st.show_password = true;
+        st.save(&path);
+
+        // 第二版：改了设置
+        st.show_password = false;
+        st.save(&path);
+
+        let bak = dir.join("lnzip.ini.bak");
+        assert!(bak.exists(), "必须留下上一版备份");
+        let bak_text = std::fs::read_to_string(&bak).unwrap();
+        assert!(
+            bak_text.contains("[Passwords]") && bak_text.contains("deadbeef"),
+            "备份必须保住口令条目：{bak_text}"
+        );
+        let now = std::fs::read_to_string(&path).unwrap();
+        assert!(now.contains("[Passwords]"), "写入时不能丢掉 [Passwords] 段");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn config_dir_env_override() {
+        std::env::set_var("LNZIP_CONFIG_DIR", "/tmp/lnzip-cfg-override");
+        assert_eq!(config_path(), std::path::PathBuf::from("/tmp/lnzip-cfg-override/lnzip.ini"));
+        std::env::remove_var("LNZIP_CONFIG_DIR");
     }
 }

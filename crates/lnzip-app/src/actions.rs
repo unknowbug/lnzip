@@ -780,6 +780,26 @@ impl App {
                     && self.try_zip_fix(kind, archive_path.clone(), &log)
                 {
                     // 已派发修复任务，等它的结果
+                } else if log.contains("Is a directory")
+                    || log.contains("already exists")
+                    || log.contains("Cannot create")
+                {
+                    self.msg = "目标文件夹里已有同名文件/目录".to_string();
+                    let dest = self
+                        .pending_extract
+                        .as_ref()
+                        .map(|pe| pe.dest.display().to_string())
+                        .unwrap_or_default();
+                    self.message(
+                        "Lnzip",
+                        &format!(
+                            "解压目标里已经有同名条目，和这次要写的内容冲突：\n{}\n\n\
+                             目标目录：{dest}\n\n\
+                             常见原因：上一次解压中断留下的残留，或重复解压到同一目录。\
+                             删除该目录里的残留后重试，或改用「询问覆盖 / 替换文件」。",
+                            log.lines().take(3).collect::<Vec<_>>().join("\n")
+                        ),
+                    );
                 } else {
                     self.msg = "操作失败".to_string();
                     self.message("Lnzip", &format!("7z 返回错误：\n{log}"));
@@ -901,8 +921,14 @@ impl App {
             self.message("Lnzip", &format!("7z 返回错误：\n{log}"));
             return;
         };
-        // RAR（尤其 RAR5 的 v6 方法）7-Zip 解不了，但 unrar 能 —— 直接换后端重试
-        if lnzip_core::rarfallback::looks_like_rar(&ar) {
+        // 只有「这一次用的还是 7z」才允许换后端——否则会一次次往同一个目标目录重解，
+        // 第二次起就会撞上自己上一次建出来的目录（Cannot create …: Is a directory）。
+        let already_fallback = self
+            .task
+            .as_ref()
+            .map(|t| t.ext_tool.as_deref() == Some("unrar"))
+            .unwrap_or(false);
+        if !already_fallback && lnzip_core::rarfallback::looks_like_rar(&ar) {
             if let Some(tool) = lnzip_core::rarfallback::locate() {
                 let pe = self.pending_extract.clone();
                 if let Some(pe) = pe {
