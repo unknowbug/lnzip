@@ -1,4 +1,4 @@
-lnzip (1.4.0-1) unstable; urgency=medium
+lnzip (1.3.10-1) unstable; urgency=medium
 
   * 进度框/模态对话框开着时也能拖动窗口：原来遮挡层整窗铺满（连标题栏一起挡），
     所以一出现进度框窗口就动不了；现在遮挡层只到标题栏以下。

@@ -237,6 +237,19 @@ gh variable set GITCODE_USER  --repo unknowbug/lnzip --body xiao19881026   # 可
 脚本用 `git push --mirror`，远程多出来的分支/tag 会被删除（镜像语义）；
 令牌只出现在当次 push 的命令行，不写入 `.git/config`。
 
+## 版本号规则
+
+`X.Y.Z` 三段，含义固定：
+
+| 段 | 什么时候进 | 例子 |
+|---|---|---|
+| **X**（主版本） | 重大改变：架构/后端重做、界面大改、不再兼容旧配置 | 假设 7z 换成内置实现 |
+| **Y**（功能版本） | 功能性调整：新增能力、交互变化、格式支持 | 1.3.0 伪装包按内容识别 + 不支持方法救援 |
+| **Z**（修复版本） | 只修 bug、补构建/文档，不改变用法 | 1.3.10 拖动与误报修复 |
+
+发版流程里版本号只在 `Cargo.toml`、`packaging/lnzip.1`、`packaging/debian/changelog`
+三处改；`scripts/build-deb.sh` 从 `Cargo.toml` 读取。
+
 ## 文档索引
 
 - 架构与判据：`.investigations/000-架构设计/架构设计.md`
