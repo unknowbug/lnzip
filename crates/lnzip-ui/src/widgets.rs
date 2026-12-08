@@ -939,54 +939,20 @@ pub fn caption_with_pointer(
     let drag = Rect::from_min_max(rect.min, pos2(x - 1.0, rect.bottom()));
     let id = ui.make_persistent_id(("captiondrag", rect.left() as i32, rect.top() as i32));
     let d = ui.interact(drag, id, Sense::click_and_drag());
+    if std::env::var_os("LNZIP_DEBUG").is_some() && (d.hovered() || d.drag_started() || d.clicked()) {
+        eprintln!(
+            "[cap] drag={drag:?} ptr={:?} hovered={} drag_started={} clip={:?}",
+            ui.input(|i| i.pointer.interact_pos()),
+            d.hovered(),
+            d.drag_started(),
+            ui.clip_rect()
+        );
+    }
 
-    // 自己实现拖动。四次弯路记在这里，免得以后重犯：
-    // ① `ViewportCommand::StartDrag` 走 _NET_WM_MOVERESIZE，Deepin 下只在极窄区域生效；
-    // ② 「窗口内坐标 - 起点」当位移：把窗口已吃掉的那段重复计入 → 乱闪；
-    // ③ 每帧回读 `viewport.outer_rect` 当基准：WM 应用位置有延迟，读到旧值 → 越拖越偏；
-    // ④ 用 `pointer.delta()`（窗口内位移）：窗口跟着鼠标走时窗口内坐标几乎不变，
-    //    差值被吃掉 → 鼠标走了窗口不动（真实鼠标拖动才暴露，xdotool 步进测不出来）。
-    //
-    // 最终方案：向平台问**屏幕绝对**指针坐标，用
-    //     vpos = vpos_start + (global_now - global_start)
-    // 直接算目标位置。与窗口位置无关，不存在反馈与延迟问题。
-    let ppp = ui.ctx().pixels_per_point().max(0.1);
-    let vpos_id = egui::Id::unique(("captiondrag-vpos", rect.left() as i32, rect.top() as i32));
-    let start_id = egui::Id::unique(("captiondrag-start", rect.left() as i32, rect.top() as i32));
-    if d.drag_started() {
-        let outer = ui.input(|i| i.viewport().outer_rect.map(|r| r.min));
-        let g = ptr_global()
-            .map(|(x, y)| egui::pos2(x / ppp, y / ppp))
-            .or_else(|| ui.input(|i| i.pointer.interact_pos()));
-        if let (Some(outer), Some(g)) = (outer, g) {
-            ui.data_mut(|m| {
-                m.insert_temp(vpos_id, outer);
-                m.insert_temp(start_id, g);
-            });
-        }
-    }
-    if d.dragged() {
-        let st = ui
-            .data(|m| m.get_temp::<egui::Pos2>(start_id))
-            .zip(ui.data(|m| m.get_temp::<egui::Pos2>(vpos_id)));
-        let g_now = ptr_global()
-            .map(|(x, y)| egui::pos2(x / ppp, y / ppp))
-            .or_else(|| ui.input(|i| i.pointer.interact_pos()));
-        if let (Some((g0, v0)), Some(g1)) = (st, g_now) {
-            let target = v0 + (g1 - g0);
-            if std::env::var_os("LNZIP_DEBUG").is_some() {
-                eprintln!("[drag] g0={g0:?} g1={g1:?} v0={v0:?} -> {target:?}");
-            }
-            ui.ctx()
-                .send_viewport_cmd(egui::ViewportCommand::OuterPosition(target));
-        }
-    }
-    if d.drag_stopped() {
-        ui.data_mut(|m| {
-            m.remove_temp::<egui::Pos2>(vpos_id);
-            m.remove_temp::<egui::Pos2>(start_id);
-        });
-    }
+    // 拖动不在这里做：见 `caption_drag()`。标题栏可能被进度框/对话框的遮挡层
+    // 盖住（用户实测：进度条一出来窗口就动不了），所以拖动必须放在**最上层**的
+    // 独立热区里，而不是跟着背景层一起画。
+    let _ = &d;
     if d.double_clicked() {
         hit = CaptionHit::Max;
     }
@@ -1148,4 +1114,65 @@ pub fn label(ui: &mut Ui, rect: Rect, text: &str, color: Color32, align: Align) 
         Align::Max => Align2::RIGHT_CENTER,
     };
     p.text(pos, a2, text, font(), color);
+}
+
+/// 标题栏拖动热区（最上层）。
+///
+/// 为什么单独一个 Area：主窗口的标题栏是背景层画的，任何 Foreground 的遮挡层
+/// （模态遮挡、进度框遮挡）都会抢走它的输入。把"可拖动"做成 Foreground 的
+/// 独立热区，就不受这些层影响。
+pub fn caption_drag(
+    ctx: &egui::Context,
+    rect: Rect,
+    id_salt: &str,
+    maximized: bool,
+    ptr_global: &dyn Fn() -> Option<(f32, f32)>,
+) -> bool {
+    if maximized || rect.width() < 20.0 {
+        return false;
+    }
+    let mut toggled = false;
+    egui::Area::new(egui::Id::new(("capdrag-overlay", id_salt)))
+        .order(egui::Order::Foreground)
+        .fade_in(false)
+        .fixed_pos(rect.min)
+        .show(ctx, |ui| {
+            let resp = ui.interact(rect, ui.id().with("drag"), Sense::click_and_drag());
+            let ppp = ctx.pixels_per_point().max(0.1);
+            let vpos_id = ui.id().with("vpos");
+            let start_id = ui.id().with("start");
+            if resp.drag_started() {
+                let outer = ctx.input(|i| i.viewport().outer_rect.map(|r| r.min));
+                let g = ptr_global()
+                    .map(|(x, y)| egui::pos2(x / ppp, y / ppp))
+                    .or_else(|| ctx.input(|i| i.pointer.interact_pos()));
+                if let (Some(outer), Some(g)) = (outer, g) {
+                    ui.data_mut(|m| {
+                        m.insert_temp(vpos_id, outer);
+                        m.insert_temp(start_id, g);
+                    });
+                }
+            }
+            if resp.dragged() {
+                let st = ui
+                    .data(|m| m.get_temp::<egui::Pos2>(start_id))
+                    .zip(ui.data(|m| m.get_temp::<egui::Pos2>(vpos_id)));
+                let g_now = ptr_global()
+                    .map(|(x, y)| egui::pos2(x / ppp, y / ppp))
+                    .or_else(|| ctx.input(|i| i.pointer.interact_pos()));
+                if let (Some((g0, v0)), Some(g1)) = (st, g_now) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(v0 + (g1 - g0)));
+                }
+            }
+            if resp.drag_stopped() {
+                ui.data_mut(|m| {
+                    m.remove_temp::<egui::Pos2>(vpos_id);
+                    m.remove_temp::<egui::Pos2>(start_id);
+                });
+            }
+            if resp.double_clicked() {
+                toggled = true;
+            }
+        });
+    toggled
 }

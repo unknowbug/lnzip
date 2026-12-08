@@ -112,6 +112,37 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(move |cc| {
             let mut app = state::App::new(cc, seven.clone(), start_dir.clone());
+            // 有记录就还原位置；首次启动则居中到主显示器（别再甩到 X 原点）
+            // 位置优先级：
+            // ① 上次退出的位置（且那块屏还在）——尊重用户摆放过的地方；
+            // ② 否则放到**鼠标指针所在那块屏**的正中（用户要求：鼠标在哪个显示器，
+            //    窗口就出现在哪个显示器）；
+            // ③ 再不行才退回 X 原点。
+            let monitors = sys::monitor_rects();
+            let saved_ok = app.settings.pos_set
+                && monitors.iter().any(|(mx, my, mw, mh)| {
+                    app.settings.pos[0] >= *mx
+                        && app.settings.pos[0] < *mx + *mw
+                        && app.settings.pos[1] >= *my
+                        && app.settings.pos[1] < *my + *mh
+                });
+            let (px, py) = if saved_ok {
+                (app.settings.pos[0], app.settings.pos[1])
+            } else {
+                match sys::monitor_under_pointer() {
+                    Some((mx, my, mw, mh)) => (
+                        mx + ((mw - app.settings.win[0]) / 2.0).max(0.0),
+                        my + ((mh - app.settings.win[1]) / 2.0).max(0.0),
+                    ),
+                    None => (app.settings.pos[0], app.settings.pos[1]),
+                }
+            };
+            app.pending_pos.set(Some((px, py)));
+            // 立刻记进设置：这样即使这次是"首次启动自动居中"，
+            // 下次也会沿用这个位置，而不是每次都重新算。
+            app.settings.pos = [px, py];
+            app.settings.pos_set = true;
+            app.settings.save(&sys::config_path());
             if extract_mode || extract_here {
                 app.compact = true;
                 if let Some(p) = open.clone() {

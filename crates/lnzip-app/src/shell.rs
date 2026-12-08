@@ -22,8 +22,32 @@ impl eframe::App for App {
             self.shortcuts(&ctx);
         }
 
+        // 位置记录依赖每帧检查；窗口被 WM 拖动时我们收不到输入，定时唤醒一下
+        ctx.request_repaint_after(std::time::Duration::from_millis(800));
         let full = ui.max_rect();
         self.window_rect = full;
+
+        // 首次/还原窗口位置：只在首帧发一次，之后交给窗口管理器
+        if let Some((x, y)) = self.pending_pos.take() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, y)));
+        }
+        // 记住当前位置（拖动、窗口管理器移动都算）。
+        // 进程被 SIGTERM 杀掉时没有"退出回调"，所以这里做**节流落盘**：
+        // 位置变化超过 4px 且距上次写盘 ≥1s 就写一次，最多每秒几百字节。
+        if let Some(r) = ctx.input(|i| i.viewport().outer_rect) {
+            let (x, y) = (r.min.x, r.min.y);
+            let moved = (x - self.settings.pos[0]).abs() > 4.0
+                || (y - self.settings.pos[1]).abs() > 4.0;
+            if moved {
+                self.settings.pos = [x, y];
+                self.settings.pos_set = true;
+                let now = std::time::Instant::now();
+                if now.duration_since(self.pos_saved_at.get()).as_millis() > 1000 {
+                    self.pos_saved_at.set(now);
+                    self.settings.save(&sys::config_path());
+                }
+            }
+        }
         ui.painter()
             .rect_filled(full, egui::CornerRadius::ZERO, FACE);
 
@@ -65,6 +89,12 @@ impl eframe::App for App {
             self.draw_menu_popup(&ctx);
             self.draw_dialogs(&ctx);
             self.draw_progress(&ctx);
+            // 最上层拖动热区：进度框/对话框开着也能拖窗口
+            let drag_rect = Rect::from_min_max(
+                full.min,
+                pos2(full.right() - 32.0 - 1.0, full.top() + TITLEBAR_H),
+            );
+            let _ = w::caption_drag(&ctx, drag_rect, "compact", false, &crate::sys::pointer_global);
             // 没有任务也没有对话框了就退出
             if self.task.is_none() && self.dialogs.is_empty() && !self.clipboard.is_some() {
                 self.close_compact(&ctx);
@@ -89,6 +119,19 @@ impl eframe::App for App {
         self.draw_path_popup(&ctx);
         self.draw_dialogs(&ctx);
         self.draw_progress(&ctx);
+        // 最上层拖动热区（主窗口）：见 widgets::caption_drag 的说明
+        let drag_rect = Rect::from_min_max(
+            full.min,
+            pos2(
+                full.right() - lnzip_ui::theme::TITLE_BTN_W * 3.0 - 1.0,
+                full.top() + TITLEBAR_H,
+            ),
+        );
+        if w::caption_drag(&ctx, drag_rect, "main", self.maximized, &crate::sys::pointer_global) {
+            self.maximized = !self.maximized;
+            let m = self.maximized;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(m));
+        }
     }
 }
 

@@ -365,6 +365,9 @@ pub struct Settings {
     pub extract_flat: bool,
     /// 解压框：覆盖方式下标
     pub extract_overwrite: usize,
+    /// 上次退出时的窗口位置（屏幕坐标）；pos_set=false 表示还没记录过
+    pub pos: [f32; 2],
+    pub pos_set: bool,
     /// 压缩框：格式 / 压缩方式 / 分卷 / 更新方式 / 方法 / 字典 下标
     pub add_format: usize,
     pub add_level: usize,
@@ -400,6 +403,8 @@ impl Default for Settings {
             extract_open_after: true,
             extract_flat: false,
             extract_overwrite: 0,
+            pos: [0.0, 0.0],
+            pos_set: false,
             add_format: 0,
             add_level: 3,
             add_volume: 0,
@@ -519,6 +524,10 @@ pub struct App {
     pub dialogs: Vec<Dialog>,
     pub task: Option<Task>,
     pub maximized: bool,
+    /// 启动时要设置一次窗口位置（首帧发送 OuterPosition 后清空）
+    pub pending_pos: std::cell::Cell<Option<(f32, f32)>>,
+    /// 上次落盘窗口位置的时刻（节流用）
+    pub pos_saved_at: std::cell::Cell<std::time::Instant>,
     pub caption_font: String,
 }
 
@@ -567,6 +576,8 @@ impl App {
             dialogs: Vec::new(),
             task: None,
             maximized: false,
+            pending_pos: std::cell::Cell::new(None),
+            pos_saved_at: std::cell::Cell::new(std::time::Instant::now()),
             caption_font,
         };
         app.reload();

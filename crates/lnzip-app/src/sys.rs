@@ -84,6 +84,87 @@ pub fn default_start_dir() -> PathBuf {
 }
 
 
+/// 主显示器几何（x, y, w, h，物理像素）。用于首次启动把窗口放到主显示器正中，
+/// 而不是甩到 X 的原点（多屏时原点往往不是主屏）。
+pub fn primary_monitor_rect() -> Option<(f32, f32, f32, f32)> {
+    use std::sync::Mutex;
+    use std::sync::OnceLock;
+    use x11rb::connection::Connection;
+    use x11rb::protocol::randr::ConnectionExt as _;
+
+    type Conn = (x11rb::rust_connection::RustConnection, usize);
+    static CONN: OnceLock<Mutex<Option<Conn>>> = OnceLock::new();
+    let cell = CONN.get_or_init(|| {
+        Mutex::new(x11rb::connect(None).ok().map(|(c, s)| (c, s)))
+    });
+    let guard = cell.lock().ok()?;
+    let (conn, screen) = guard.as_ref()?;
+    let root = conn.setup().roots.get(*screen)?.root;
+    // RandR 1.5：直接能拿到 primary 标记
+    if let Ok(cookie) = conn.randr_get_monitors(root, false) {
+        if let Ok(rep) = cookie.reply() {
+            let pick = rep
+                .monitors
+                .iter()
+                .find(|m| m.primary)
+                .or_else(|| rep.monitors.first());
+            if let Some(m) = pick {
+                return Some((
+                    m.x as f32,
+                    m.y as f32,
+                    m.width as f32,
+                    m.height as f32,
+                ));
+            }
+        }
+    }
+    // 退回屏幕尺寸（至少不会跑到负坐标）
+    let info = conn.setup().roots.get(*screen)?;
+    Some((0.0, 0.0, info.width_in_pixels as f32, info.height_in_pixels as f32))
+}
+
+/// 所有显示器几何（x, y, w, h，物理像素），按 RandR 顺序。
+pub fn monitor_rects() -> Vec<(f32, f32, f32, f32)> {
+    use std::sync::Mutex;
+    use std::sync::OnceLock;
+    use x11rb::connection::Connection;
+    use x11rb::protocol::randr::ConnectionExt as _;
+
+    type Conn = (x11rb::rust_connection::RustConnection, usize);
+    static CONN: OnceLock<Mutex<Option<Conn>>> = OnceLock::new();
+    let cell = CONN.get_or_init(|| Mutex::new(x11rb::connect(None).ok().map(|(c, s)| (c, s))));
+    let Ok(guard) = cell.lock() else { return Vec::new() };
+    let Some((conn, screen)) = guard.as_ref() else { return Vec::new() };
+    let Ok(root) = conn.setup().roots.get(*screen).map(|r| r.root).ok_or(()) else {
+        return Vec::new();
+    };
+    match conn.randr_get_monitors(root, false).ok().and_then(|c| c.reply().ok()) {
+        Some(rep) => rep
+            .monitors
+            .iter()
+            .map(|m| (m.x as f32, m.y as f32, m.width as f32, m.height as f32))
+            .collect(),
+        None => Vec::new(),
+    }
+}
+
+/// 指针当前所在显示器的几何；找不到就退回主显示器。
+pub fn monitor_under_pointer() -> Option<(f32, f32, f32, f32)> {
+    let ptr = pointer_global();
+    let mons = monitor_rects();
+    if let Some((px, py)) = ptr {
+        if let Some(m) = mons.iter().find(|(x, y, w, h)| {
+            px >= *x && px < *x + *w && py >= *y && py < *y + *h
+        }) {
+            return Some(*m);
+        }
+    }
+    mons.iter()
+        .find(|_| true)
+        .copied()
+        .or_else(primary_monitor_rect)
+}
+
 /// 屏幕绝对指针位置（物理像素）。
 ///
 /// 拖动窗口必须用这个：egui 的指针坐标是**窗口内**坐标，窗口跟着鼠标走时它几乎不变，
@@ -402,6 +483,15 @@ impl Settings {
                 "extract_open_after" => s.extract_open_after = v != "0",
                 "extract_flat" => s.extract_flat = v != "0",
                 "extract_overwrite" => s.extract_overwrite = v.parse().unwrap_or(0),
+                "pos_set" => s.pos_set = v != "0",
+                "pos" => {
+                    let mut it = v.split(',');
+                    if let (Some(x), Some(y)) = (it.next(), it.next()) {
+                        if let (Ok(x), Ok(y)) = (x.parse(), y.parse()) {
+                            s.pos = [x, y];
+                        }
+                    }
+                }
                 "add_format" => s.add_format = v.parse().unwrap_or(0),
                 "add_level" => s.add_level = v.parse().unwrap_or(3),
                 "add_volume" => s.add_volume = v.parse().unwrap_or(0),
@@ -474,6 +564,8 @@ impl Settings {
         out.push_str(&format!("extract_open_after={}\n", self.extract_open_after as u8));
         out.push_str(&format!("extract_flat={}\n", self.extract_flat as u8));
         out.push_str(&format!("extract_overwrite={}\n", self.extract_overwrite));
+        out.push_str(&format!("pos={:.0},{:.0}\n", self.pos[0], self.pos[1]));
+        out.push_str(&format!("pos_set={}\n", self.pos_set as u8));
         out.push_str(&format!("add_format={}\n", self.add_format));
         out.push_str(&format!("add_level={}\n", self.add_level));
         out.push_str(&format!("add_volume={}\n", self.add_volume));
