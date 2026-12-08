@@ -27,38 +27,9 @@ impl eframe::App for App {
         let full = ui.max_rect();
         self.window_rect = full;
 
-        // 首次/还原窗口位置：只在首帧发一次，之后交给窗口管理器
-        if let Some((x, y)) = self.pending_pos.take() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, y)));
-        }
-        // 记住当前位置（拖动、窗口管理器移动都算）。
-        // 进程被 SIGTERM 杀掉时没有"退出回调"，所以这里做**节流落盘**：
-        // 位置变化超过 4px 且距上次写盘 ≥1s 就写一次，最多每秒几百字节。
-        if let Some(r) = ctx.input(|i| i.viewport().outer_rect) {
-            let (x, y) = (r.min.x, r.min.y);
-            let (old, _) = if self.compact {
-                (self.settings.pos_compact, self.settings.pos_compact_set)
-            } else {
-                (self.settings.pos, self.settings.pos_set)
-            };
-            let moved = (x - old[0]).abs() > 4.0 || (y - old[1]).abs() > 4.0;
-            if moved {
-                if self.compact {
-                    self.settings.pos_compact = [x, y];
-                    self.settings.pos_compact_set = true;
-                } else {
-                    self.settings.pos = [x, y];
-                    self.settings.pos_set = true;
-                }
-                let now = std::time::Instant::now();
-                if now.duration_since(self.pos_saved_at.get()).as_millis() > 1000 {
-                    self.pos_saved_at.set(now);
-                    self.settings.save(&sys::config_path());
-                }
-            }
-        }
-        ui.painter()
-            .rect_filled(full, egui::CornerRadius::ZERO, FACE);
+        // 窗口位置/拖动全部交给 window 模块
+        crate::window::apply_pending(&ctx, self);
+        crate::window::track_position(self, &ctx);
 
         if self.compact {
             // 轻量模式：窗口跟着当前对话框走，绝不裁剪对话框
@@ -98,12 +69,8 @@ impl eframe::App for App {
             self.draw_menu_popup(&ctx);
             self.draw_dialogs(&ctx);
             self.draw_progress(&ctx);
-            // 最上层拖动热区：进度框/对话框开着也能拖窗口
-            let drag_rect = Rect::from_min_max(
-                full.min,
-                pos2(full.right() - 32.0 - 1.0, full.top() + TITLEBAR_H),
-            );
-            let _ = w::caption_drag(&ctx, drag_rect, "compact", false, &crate::sys::pointer_global);
+            // 标题栏拖动（最上层，进度框/对话框开着也能拖）
+            let _ = crate::window::handle_title(&ctx, full, crate::window::Kind::Compact, false);
             // 没有任务也没有对话框了就退出
             if self.task.is_none() && self.dialogs.is_empty() && !self.clipboard.is_some() {
                 self.close_compact(&ctx);
@@ -128,15 +95,9 @@ impl eframe::App for App {
         self.draw_path_popup(&ctx);
         self.draw_dialogs(&ctx);
         self.draw_progress(&ctx);
-        // 最上层拖动热区（主窗口）：见 widgets::caption_drag 的说明
-        let drag_rect = Rect::from_min_max(
-            full.min,
-            pos2(
-                full.right() - lnzip_ui::theme::TITLE_BTN_W * 3.0 - 1.0,
-                full.top() + TITLEBAR_H,
-            ),
-        );
-        if w::caption_drag(&ctx, drag_rect, "main", self.maximized, &crate::sys::pointer_global) {
+        if crate::window::handle_title(&ctx, full, crate::window::Kind::Main, self.maximized)
+            == crate::window::TitleAction::ToggleMax
+        {
             self.maximized = !self.maximized;
             let m = self.maximized;
             ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(m));

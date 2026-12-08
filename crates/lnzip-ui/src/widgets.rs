@@ -1138,6 +1138,17 @@ pub fn caption_drag(
         .fixed_pos(rect.min)
         .show(ctx, |ui| {
             let resp = ui.interact(rect, ui.id().with("drag"), Sense::click_and_drag());
+            if std::env::var_os("LNZIP_DEBUG").is_some()
+                && (resp.hovered() || resp.drag_started() || resp.dragged())
+            {
+                eprintln!(
+                    "[ovl] id={id_salt} rect={rect:?} ptr={:?} hovered={} started={} dragged={}",
+                    ctx.input(|i| i.pointer.interact_pos()),
+                    resp.hovered(),
+                    resp.drag_started(),
+                    resp.dragged()
+                );
+            }
             let ppp = ctx.pixels_per_point().max(0.1);
             let vpos_id = ui.id().with("vpos");
             let start_id = ui.id().with("start");

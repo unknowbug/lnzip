@@ -1,3 +1,15 @@
+lnzip (1.3.13-1) unstable; urgency=medium
+
+  * 新增窗口模块（`crates/lnzip-app/src/window.rs`）：窗口定位、标题栏拖动、
+    层序、位置持久化从此集中在一处，不再散落在 shell/widgets/state。
+  * 拖动改用**原始指针状态**判定，不再依赖 egui 控件仲裁——之前进度框一出现
+    `drag_started` 永远是 false（hovered 却是 true），所以窗口拖不动。实测：
+    紧凑面板 2.5G/5G 解压进行中拖 4×12px，窗口位移正好 48px；主窗口普通拖动
+    −60px、模态框开着 +60px 均准确。
+  * 定位规则统一：指针所在显示器优先，该屏记过位置则沿用，否则居中。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Tue, 09 Dec 2026 06:10:00 +0800
+
 lnzip (1.3.12-1) unstable; urgency=medium
 
   * 右键解压的轻量面板也按"指针所在显示器"定位（此前只有主窗口改了）；
