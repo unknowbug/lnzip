@@ -1,3 +1,10 @@
+lnzip (1.1.2-1) unstable; urgency=medium
+
+  * 密码类对话框（输入密码 / 设置密码 / 添加-编辑密码）的复选框改为与左侧
+    标签对齐，不再缩进到输入框下面留出空白。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Mon, 08 Dec 2026 20:20:00 +0800
+
 lnzip (1.1.1-1) unstable; urgency=medium
 
   * 口令下拉只显示口令本身（去掉档案名/描述/用于那两列），勾选「显示密码」时
