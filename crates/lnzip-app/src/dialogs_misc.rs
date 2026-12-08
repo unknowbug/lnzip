@@ -56,9 +56,6 @@ pub fn draw_message(app: &mut App, ctx: &egui::Context, d: &mut MessageBox, rect
             ok = true;
         }
         let row = crate::dialogs::button_row_rect(rect);
-        if std::env::var_os("LNZIP_DEBUG").is_some() {
-            eprintln!("[about] rect={rect:?} row={row:?} body={body:?}");
-        }
         let labels: &[&str] = if d.kind == MsgKind::Info { &["确定"] } else { &["确定", "取消"] };
         if let Some(i) = crate::dialogs::buttons(ui, row, labels, Some(0)) {
             if i == 0 {
@@ -205,9 +202,6 @@ pub fn draw_info(_app: &mut App, ctx: &egui::Context, d: &mut InfoDialog, rect: 
             }
         }
         let row = crate::dialogs::button_row_rect(rect);
-        if std::env::var_os("LNZIP_DEBUG").is_some() {
-            eprintln!("[about] rect={rect:?} row={row:?} body={body:?}");
-        }
         if let Some(i) = crate::dialogs::buttons(ui, row, &["确定", "帮助"], Some(0)) {
             if i == 0 {
                 close = true;
@@ -306,9 +300,6 @@ pub fn draw_about(app: &mut App, ctx: &egui::Context, rect: Rect) -> bool {
         }
 
         let row = crate::dialogs::button_row_rect(rect);
-        if std::env::var_os("LNZIP_DEBUG").is_some() {
-            eprintln!("[about] rect={rect:?} row={row:?} body={body:?}");
-        }
         if let Some(i) = crate::dialogs::buttons(ui, row, &["确定", "复制信息"], Some(0)) {
             match i {
                 0 => close = true,
@@ -431,9 +422,6 @@ pub fn draw_estimate(app: &mut App, ctx: &egui::Context, d: &mut EstimateDialog,
         }
 
         let row = crate::dialogs::button_row_rect(rect);
-        if std::env::var_os("LNZIP_DEBUG").is_some() {
-            eprintln!("[about] rect={rect:?} row={row:?} body={body:?}");
-        }
         if let Some(i) = crate::dialogs::buttons(ui, row, &["压缩…", "关闭"], Some(1)) {
             match i {
                 0 => start_add = true,
@@ -550,9 +538,6 @@ pub fn draw_options(app: &mut App, ctx: &egui::Context, d: &mut OptionsDialog, r
         }
 
         let row = crate::dialogs::button_row_rect(rect);
-        if std::env::var_os("LNZIP_DEBUG").is_some() {
-            eprintln!("[about] rect={rect:?} row={row:?} body={body:?}");
-        }
         if let Some(i) = crate::dialogs::buttons(ui, row, &["确定", "取消", "应用"], Some(0)) {
             match i {
                 0 => do_ok = true,
@@ -621,9 +606,6 @@ pub fn draw_find(app: &mut App, ctx: &egui::Context, d: &mut FindDialog, rect: R
             TEXT_DISABLED,
         );
         let row = crate::dialogs::button_row_rect(rect);
-        if std::env::var_os("LNZIP_DEBUG").is_some() {
-            eprintln!("[about] rect={rect:?} row={row:?} body={body:?}");
-        }
         if let Some(i) = crate::dialogs::buttons(ui, row, &["确定", "取消", "清除"], Some(0)) {
             match i {
                 0 => do_find = true,
