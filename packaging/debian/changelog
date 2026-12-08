@@ -1,3 +1,13 @@
+lnzip (1.3.17-1) UNRELEASED; urgency=medium
+
+  * 撤回上一版我加错的东西：**档案里的 `A269/A269/Tower…` 是它自己的存储结构，
+    不是嵌套**。所以删掉按内容拍平目标的逻辑（`dedup_nesting` / `top_folder`），
+    默认目标回归 `档案所在目录/<stem>`，解出来的结构与档案一致。
+  * 删掉"解压目标冲突"前置拦截（那是我拍的，会把正常解压挡下来）。解压照常进行，
+    只有真的写不出条目时才给一句事实描述：「有 N 个条目没能写出（已有同名目录/文件挡住）」。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Tue, 09 Dec 2026 08:10:00 +0800
+
 lnzip (1.3.16-1) UNRELEASED; urgency=medium
 
   * 窗口四周黑边：eframe 未设置 clear_color，窗口边缘未被绘制覆盖处露出默认黑。

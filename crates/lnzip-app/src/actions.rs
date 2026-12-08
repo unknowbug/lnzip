@@ -299,11 +299,6 @@ impl App {
             None => return,
         };
 
-        // ③ 避免双层嵌套：档案里所有条目都在同一个顶层目录 `X/` 下，而用户选的
-        //    目标目录名恰好也叫 X → 解到 X/X/… 。这种情况把目标换成父目录，
-        //    解出来的结构与用户预期一致（就是 X/…）。
-        let (dest, names) = self.dedup_nesting(dest, names);
-
         // RAR（尤其 RAR5 的 v6 方法）7-Zip 解不了，有 unrar 就直接用它
         let tool = if lnzip_core::rarfallback::looks_like_rar(&archive)
             && lnzip_core::rarfallback::locate().is_some()
@@ -342,39 +337,6 @@ impl App {
                 Err(_) => false,
             }
         })
-    }
-
-    /// 档案条目是否全在一个顶层目录下，且该目录名 == 目标目录名 → 上移一层
-    fn dedup_nesting(&self, dest: PathBuf, names: Vec<String>) -> (PathBuf, Vec<String>) {
-        let Some(ar) = self.archive.as_ref() else {
-            return (dest, names);
-        };
-        let mut top: Option<String> = None;
-        for e in ar.entries.iter() {
-            let rel = e.name.trim_start_matches('/');
-            let Some((head, rest)) = rel.split_once('/') else {
-                return (dest, names); // 有条目不在子目录里 → 不存在公共顶层目录
-            };
-            if rest.is_empty() {
-                return (dest, names);
-            }
-            match &top {
-                None => top = Some(head.to_string()),
-                Some(t) if t == head => {}
-                Some(_) => return (dest, names),
-            }
-        }
-        let Some(top) = top else { return (dest, names) };
-        let dest_name = dest
-            .file_name()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_default();
-        if dest_name == top {
-            if let Some(parent) = dest.parent() {
-                return (parent.to_path_buf(), names);
-            }
-        }
-        (dest, names)
     }
 
     /// 解压前置检查。返回 false 表示已拦下（弹了口令框或错误框），不要继续解压。
@@ -426,54 +388,6 @@ impl App {
             return None;
         }
 
-        // ② 路径冲突：只查文件↔目录撞名（这种覆盖策略救不了，提前拒绝比事后留残骸好）
-        let entries: Vec<(String, bool)> = if names.is_empty() {
-            self.archive
-                .as_ref()
-                .map(|a| a.entries.iter().map(|e| (e.name.clone(), e.is_dir)).collect())
-                .unwrap_or_default()
-        } else {
-            names
-                .iter()
-                .map(|n| {
-                    let is_dir = self
-                        .archive
-                        .as_ref()
-                        .and_then(|a| a.entries.iter().find(|e| &e.name == n))
-                        .map(|e| e.is_dir)
-                        .unwrap_or(false);
-                    (n.clone(), is_dir)
-                })
-                .collect()
-        };
-        if let Some(c) = lnzip_core::pathcheck::find_conflict(dest, &entries) {
-            // 冲突多半是上次解压残留。自动换一个干净目录继续，而不是把人堵在报错框里。
-            if let Some(alt) = lnzip_core::pathcheck::pick_free_dest(dest, &entries, 5) {
-                self.msg = format!("目标有残留，已改用 {}", alt.display());
-                return Some(alt);
-            }
-            self.msg = "解压目标冲突".to_string();
-            let why = if c.want_file_found_dir {
-                format!(
-                    "要写文件，但同名已是**文件夹**：\n{}\n\n多半是上次解压中断留下的目录。",
-                    c.path.display()
-                )
-            } else {
-                format!(
-                    "要建文件夹，但同名已是**文件**：\n{}\n\n这个文件挡住了整个目录。",
-                    c.path.display()
-                )
-            };
-            self.message(
-                "Lnzip",
-                &format!(
-                    "{why}\n\n目标目录：{}\n档案条目：{}\n\n这类冲突覆盖不掉，删掉挡路的那一项后重试即可（这次还没有写入任何文件）。",
-                    dest.display(),
-                    c.entry
-                ),
-            );
-            return None;
-        }
         Some(dest.to_path_buf())
     }
 
@@ -972,7 +886,9 @@ impl App {
                     || log.contains("already exists")
                     || log.contains("Cannot create")
                 {
-                    self.msg = "目标文件夹里已有同名文件/目录".to_string();
+                    // 这里**只**陈述事实：某些条目因为磁盘上已有同名目录/文件而没能写出。
+                    // 不去推测"嵌套"之类的原因——档案结构本身是对的。
+                    self.msg = "部分条目未能解出".to_string();
                     let dest = self
                         .pending_extract
                         .as_ref()
@@ -981,10 +897,9 @@ impl App {
                     self.message(
                         "Lnzip",
                         &format!(
-                            "解压目标里已经有同名条目，和这次要写的内容冲突：\n{}\n\n\
+                            "有条目没能写出（磁盘上已有同名目录/文件挡住）：\n{}\n\n\
                              目标目录：{dest}\n\n\
-                             常见原因：上一次解压中断留下的残留，或重复解压到同一目录。\
-                             删除该目录里的残留后重试，或改用「询问覆盖 / 替换文件」。",
+                             其余条目已正常解出。删掉挡路的那几个、或换一个目标目录再解一次即可。",
                             log.lines().take(3).collect::<Vec<_>>().join("\n")
                         ),
                     );

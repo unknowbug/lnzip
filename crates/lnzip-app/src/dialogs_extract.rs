@@ -37,7 +37,10 @@ impl ExtractDialog {
             .file_stem()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| "解压".into());
-        let dest = base.join(stem);
+        // 默认目标 = 档案所在目录/<stem>，与 WinRAR 一致。
+        // **不**按内容拍平：档案里存的是 `A269/…`，解到 `…/A269` 下就该得到
+        // `…/A269/A269/…`（用户口径：那才是正确结构）。
+        let dest = base.join(&stem);
         let mut tree: Vec<(String, PathBuf)> = Vec::new();
         for (label, p) in [
             ("主目录", sys::home()),
