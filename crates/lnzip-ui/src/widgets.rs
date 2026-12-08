@@ -754,6 +754,8 @@ impl CaptionHit {
 }
 
 /// 画标题栏。`dlg=true` 时高度取 DLG_CAPTION_H、只显示关闭按钮。
+/// 画标题栏。`ptr_global` 提供**屏幕绝对**指针坐标（物理像素）；返回 None 时
+/// 退化为窗口内坐标（会有跟手误差，仅作兜底）。
 pub fn caption(
     ui: &mut Ui,
     rect: Rect,
@@ -761,6 +763,18 @@ pub fn caption(
     icon: Option<&egui::TextureHandle>,
     dlg: bool,
     maximized: bool,
+) -> CaptionHit {
+    caption_with_pointer(ui, rect, title, icon, dlg, maximized, &|| None)
+}
+
+pub fn caption_with_pointer(
+    ui: &mut Ui,
+    rect: Rect,
+    title: &str,
+    icon: Option<&egui::TextureHandle>,
+    dlg: bool,
+    maximized: bool,
+    ptr_global: &dyn Fn() -> Option<(f32, f32)>,
 ) -> CaptionHit {
     let p = ui.painter().with_clip_rect(rect);
     p.rect_filled(rect, CR, CAPTION_BG);
@@ -825,36 +839,52 @@ pub fn caption(
     let id = ui.make_persistent_id(("captiondrag", rect.left() as i32, rect.top() as i32));
     let d = ui.interact(drag, id, Sense::click_and_drag());
 
-    // 自己实现拖动。三条弯路记在这里，免得以后重犯：
-    // ① `ViewportCommand::StartDrag` 走窗口管理器的 _NET_WM_MOVERESIZE，Deepin 下只在
-    //    极窄区域生效（用户："只有最左上角一小点能拖"）；
-    // ② 用「窗口内坐标 - 拖动起点」算位移 → 把窗口已吃掉的那段又算一遍，乱闪；
-    // ③ 每帧读 `viewport.outer_rect` 当基准 → 窗口管理器应用位置有延迟，
-    //    读到的是旧值，位移越拖越偏（用户："鼠标和窗口移动距离对不上"）。
+    // 自己实现拖动。四次弯路记在这里，免得以后重犯：
+    // ① `ViewportCommand::StartDrag` 走 _NET_WM_MOVERESIZE，Deepin 下只在极窄区域生效；
+    // ② 「窗口内坐标 - 起点」当位移：把窗口已吃掉的那段重复计入 → 乱闪；
+    // ③ 每帧回读 `viewport.outer_rect` 当基准：WM 应用位置有延迟，读到旧值 → 越拖越偏；
+    // ④ 用 `pointer.delta()`（窗口内位移）：窗口跟着鼠标走时窗口内坐标几乎不变，
+    //    差值被吃掉 → 鼠标走了窗口不动（真实鼠标拖动才暴露，xdotool 步进测不出来）。
     //
-    // 正解：拖动开始时把窗口位置记成**自己的虚拟基准**，之后只按单帧指针位移累加，
-    // 不再读回 outer_rect。WM 慢一拍也不会污染计算，落后时下一帧自然补上。
+    // 最终方案：向平台问**屏幕绝对**指针坐标，用
+    //     vpos = vpos_start + (global_now - global_start)
+    // 直接算目标位置。与窗口位置无关，不存在反馈与延迟问题。
+    let ppp = ui.ctx().pixels_per_point().max(0.1);
     let vpos_id = egui::Id::unique(("captiondrag-vpos", rect.left() as i32, rect.top() as i32));
+    let start_id = egui::Id::unique(("captiondrag-start", rect.left() as i32, rect.top() as i32));
     if d.drag_started() {
-        if let Some(outer) = ui.input(|i| i.viewport().outer_rect.map(|r| r.min)) {
-            ui.data_mut(|m| m.insert_temp(vpos_id, outer));
+        let outer = ui.input(|i| i.viewport().outer_rect.map(|r| r.min));
+        let g = ptr_global()
+            .map(|(x, y)| egui::pos2(x / ppp, y / ppp))
+            .or_else(|| ui.input(|i| i.pointer.interact_pos()));
+        if let (Some(outer), Some(g)) = (outer, g) {
+            ui.data_mut(|m| {
+                m.insert_temp(vpos_id, outer);
+                m.insert_temp(start_id, g);
+            });
         }
     }
     if d.dragged() {
-        let dlt = ui.input(|i| i.pointer.delta());
-        if dlt.x.abs() >= 0.5 || dlt.y.abs() >= 0.5 {
-            if let Some(mut vpos) = ui.data(|m| m.get_temp::<egui::Pos2>(vpos_id)) {
-                vpos += dlt;
-                ui.data_mut(|m| m.insert_temp(vpos_id, vpos));
-                if std::env::var_os("LNZIP_DEBUG").is_some() {
-                    eprintln!("[drag] vpos={vpos:?} dlt={dlt:?}");
-                }
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::OuterPosition(vpos));
+        let st = ui
+            .data(|m| m.get_temp::<egui::Pos2>(start_id))
+            .zip(ui.data(|m| m.get_temp::<egui::Pos2>(vpos_id)));
+        let g_now = ptr_global()
+            .map(|(x, y)| egui::pos2(x / ppp, y / ppp))
+            .or_else(|| ui.input(|i| i.pointer.interact_pos()));
+        if let (Some((g0, v0)), Some(g1)) = (st, g_now) {
+            let target = v0 + (g1 - g0);
+            if std::env::var_os("LNZIP_DEBUG").is_some() {
+                eprintln!("[drag] g0={g0:?} g1={g1:?} v0={v0:?} -> {target:?}");
             }
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::OuterPosition(target));
         }
     }
     if d.drag_stopped() {
-        ui.data_mut(|m| m.remove_temp::<egui::Pos2>(vpos_id));
+        ui.data_mut(|m| {
+            m.remove_temp::<egui::Pos2>(vpos_id);
+            m.remove_temp::<egui::Pos2>(start_id);
+        });
     }
     if d.double_clicked() {
         hit = CaptionHit::Max;

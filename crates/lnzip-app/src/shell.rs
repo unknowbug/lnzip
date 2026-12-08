@@ -55,7 +55,7 @@ impl eframe::App for App {
                 Some(_) => "Lnzip".to_string(),
                 None => "Lnzip".to_string(),
             };
-            match w::caption(ui, cap, &title, None, true, false) {
+            match w::caption_with_pointer(ui, cap, &title, None, true, false, &crate::sys::pointer_global) {
                 w::CaptionHit::Close => self.close_compact(&ctx),
                 _ => {}
             }
@@ -105,7 +105,7 @@ impl App {
         // ---- 1 标题栏 ----
         let cap = Rect::from_min_size(pos2(full.left(), y), vec2(full.width(), TITLEBAR_H));
         let title = format!("{} - Lnzip", self.location_label());
-        match w::caption(ui, cap, &title, None, false, self.maximized) {
+        match w::caption_with_pointer(ui, cap, &title, None, false, self.maximized, &crate::sys::pointer_global) {
             w::CaptionHit::Close => self.request_quit(),
             w::CaptionHit::Min => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
             w::CaptionHit::Max => {

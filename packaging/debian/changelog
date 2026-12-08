@@ -1,3 +1,12 @@
+lnzip (1.2.5-1) unstable; urgency=medium
+
+  * 拖动窗口改为用屏幕绝对坐标（X11 查询根窗口指针），彻底解决"鼠标移动
+    距离与窗口位移对不上"：此前用窗口内坐标/pointer.delta()，窗口跟着鼠标走时
+    窗口内坐标几乎不变，位移会被吃掉。新增 x11rb 依赖（Wayland 下无法查询时
+    回退窗口内坐标）。实测正/负/垂直/斜向拖动，窗口位移与指针位移逐像素相等。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Mon, 08 Dec 2026 22:45:00 +0800
+
 lnzip (1.2.4-1) unstable; urgency=medium
 
   * 拖动窗口跟手问题彻底修好：v1.2.3 每帧回读 viewport.outer_rect 当基准，

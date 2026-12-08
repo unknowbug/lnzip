@@ -47,6 +47,33 @@ pub fn default_start_dir() -> PathBuf {
 }
 
 
+/// 屏幕绝对指针位置（物理像素）。
+///
+/// 拖动窗口必须用这个：egui 的指针坐标是**窗口内**坐标，窗口跟着鼠标走时它几乎不变，
+/// 差值会被吃掉（表现为"鼠标走了窗口没走"）。这里直接问 X 服务器要根窗口指针位置，
+/// 与窗口位置无关。连接缓存一次，失败则返回 None（调用方降级到窗口内坐标）。
+pub fn pointer_global() -> Option<(f32, f32)> {
+    use std::sync::Mutex;
+    use std::sync::OnceLock;
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::ConnectionExt;
+
+    type Conn = (x11rb::rust_connection::RustConnection, usize);
+    static CONN: OnceLock<Mutex<Option<Conn>>> = OnceLock::new();
+
+    let cell = CONN.get_or_init(|| {
+        let c = x11rb::connect(None)
+            .ok()
+            .map(|(conn, screen)| (conn, screen));
+        Mutex::new(c)
+    });
+    let guard = cell.lock().ok()?;
+    let (conn, screen) = guard.as_ref()?;
+    let root = conn.setup().roots.get(*screen)?.root;
+    let reply = conn.query_pointer(root).ok()?.reply().ok()?;
+    Some((reply.root_x as f32, reply.root_y as f32))
+}
+
 /// 以 0600 权限原子写入（先写 tmp 再 rename），避免崩溃时留下半截配置。
 pub fn write_private(path: &Path, contents: &str) {
     use std::io::Write;

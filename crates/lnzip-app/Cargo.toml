@@ -14,3 +14,4 @@ egui = "0.38"
 eframe = { version = "0.38", default-features = false, features = ["glow", "x11", "wayland", "default_fonts"] }
 lnzip-core = { path = "../lnzip-core" }
 lnzip-ui = { path = "../lnzip-ui" }
+x11rb = "0.14.0"
