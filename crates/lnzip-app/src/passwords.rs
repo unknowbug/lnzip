@@ -76,17 +76,31 @@ impl PasswordStore {
             if parts.len() < 3 {
                 continue;
             }
-            let pw = deobfuscate(parts[2]);
+            let raw_pw = parts[2].trim();
+            let pw = deobfuscate(raw_pw);
+            // 损坏的混淆串不要静默变成空口令：跳过该行并记一条告警
+            if !raw_pw.is_empty() && pw.is_empty() {
+                crate::sys::warn_once("密码管理器中有条目口令损坏，已跳过");
+                continue;
+            }
             s.entries.push(PwEntry {
-                desc: parts[0].to_string(),
-                used_for: parts[1].to_string(),
+                desc: sanitize(parts[0]),
+                used_for: sanitize(parts[1]),
                 password: pw,
             });
         }
         s
     }
 
+    /// 条目视图（供 save 遍历）
+    fn entries(&self) -> &[PwEntry] {
+        &self.entries
+    }
+
     /// 只覆盖 [Passwords] 段，其它段原样保留。
+    ///
+    /// 字段分隔符是 `U+001F`，描述/用于里出现的任何控制字符都要清掉，
+    /// 否则一条坏数据会把后面所有字段错位（实测会被读成「空口令条目」）。
     pub fn save(&self) {
         let existing = std::fs::read_to_string(&self.path).unwrap_or_default();
         let mut out = String::new();
@@ -107,18 +121,15 @@ impl PasswordStore {
             }
         }
         out.push_str("[Passwords]\n");
-        for (i, e) in self.entries.iter().enumerate() {
+        for (i, e) in self.entries().iter().enumerate() {
             out.push_str(&format!(
                 "{i}={}\u{1f}{}\u{1f}{}\n",
-                e.desc.replace(['\n', '\r'], " "),
-                e.used_for.replace(['\n', '\r'], " "),
+                sanitize(&e.desc),
+                sanitize(&e.used_for),
                 obfuscate(&e.password)
             ));
         }
-        if let Some(dir) = self.path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(&self.path, out);
+        crate::sys::write_private(&self.path, &out);
     }
 
     /// 打开 `archive` 时依次试用的密码候选（去重、保持顺序）。
@@ -213,6 +224,15 @@ pub fn glob_match(pattern: &str, text: &str) -> bool {
         pi += 1;
     }
     pi == p.len()
+}
+
+/// 去掉会破坏 ini 结构的控制字符与分隔符
+pub fn sanitize(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() || c == '\u{1f}' { ' ' } else { c })
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 // 轻量混淆（与 WinRAR 存注册表的口令同一量级：防肩窥，不防取证）

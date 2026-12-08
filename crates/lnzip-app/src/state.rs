@@ -245,6 +245,23 @@ pub enum TaskEvent {
     Done(Result<i32, String>),
 }
 
+/// 压缩完成后要做的后置动作（WinRAR「压缩后删除源文件」「测试压缩的文件」）
+#[derive(Clone, Debug, Default)]
+pub struct AddPost {
+    pub delete_sources: Vec<PathBuf>,
+    pub test_after: bool,
+}
+
+/// 等待重试的解压参数（输入密码后按原范围重试，不能丢选中项与覆盖策略）
+#[derive(Clone, Debug)]
+pub struct PendingExtract {
+    pub archive: PathBuf,
+    pub dest: PathBuf,
+    pub names: Vec<String>,
+    pub opts: lnzip_core::seven::ExtractOptions,
+    pub open_after: bool,
+}
+
 /// 任务完成后的动作
 #[derive(Clone, Debug)]
 pub enum PostAction {
@@ -277,6 +294,10 @@ pub struct Task {
     pub out_dir: Option<PathBuf>,
     /// 列举任务的结果
     pub list_result: Option<(PathBuf, lnzip_core::model::Listing, Option<String>)>,
+    /// 压缩任务的后置动作
+    pub add_post: AddPost,
+    /// 压缩前目标档案是否已存在（取消时据此清理半成品）
+    pub archive_existed: bool,
 }
 
 impl Task {
@@ -389,6 +410,10 @@ pub struct App {
     pub history: Vec<PathBuf>,
     /// 当前目录可用空间（字节），用于状态栏第二段
     pub free_space: Option<u64>,
+    /// 覆盖确认后待执行的压缩
+    pub pending_add: Option<(PathBuf, Vec<PathBuf>, lnzip_core::seven::AddOptions, AddPost)>,
+    /// 密码重试用的解压参数
+    pub pending_extract: Option<PendingExtract>,
     pub list: ListState,
     pub settings: Settings,
     pub pw: PasswordStore,
@@ -433,6 +458,8 @@ impl App {
             filter: None,
             history: vec![cwd.clone()],
             free_space: None,
+            pending_add: None,
+            pending_extract: None,
             list,
             settings,
             pw,

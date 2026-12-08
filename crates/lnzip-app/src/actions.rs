@@ -9,7 +9,7 @@ use lnzip_core::model::{format_bytes_compact, format_bytes_grouped};
 use lnzip_core::seven::{AddOptions, Event, ExtractOptions, SevenZip};
 
 use crate::menus::Act;
-use crate::state::{cmp_rows, App, ArchiveView, Dialog, PostAction, Row, Task, TaskEvent, TaskKind};
+use crate::state::{cmp_rows, AddPost, App, ArchiveView, Dialog, PendingExtract, PostAction, Row, Task, TaskEvent, TaskKind};
 use crate::sys;
 
 impl App {
@@ -299,6 +299,14 @@ impl App {
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default();
         let post = if open_after { PostAction::OpenDir(dest.clone()) } else { PostAction::RefreshList };
+        // 记住完整范围：口令错误重试时不能退化成「整档全量解压」
+        self.pending_extract = Some(PendingExtract {
+            archive: archive.clone(),
+            dest: dest.clone(),
+            names: names.clone(),
+            opts: opts.clone(),
+            open_after,
+        });
         let dest2 = dest.clone();
         let archive2 = archive.clone();
         self.spawn_task(
@@ -308,7 +316,7 @@ impl App {
             post,
             Vec::new(),
             Some(archive.clone()),
-            Some(dest.clone()),
+            if open_after { Some(dest.clone()) } else { None },
             move |seven: SevenZip, cancel: Arc<AtomicBool>, tx: Sender<TaskEvent>| {
                 let cb_tx = tx.clone();
                 let r = seven.extract(&archive2, &dest2, &names, &opts, &cancel, |e| match e {
@@ -328,6 +336,16 @@ impl App {
     }
 
     pub fn spawn_add(&mut self, archive: PathBuf, sources: Vec<PathBuf>, opts: AddOptions) {
+        self.spawn_add_with_post(archive, sources, opts, AddPost::default());
+    }
+
+    pub fn spawn_add_with_post(
+        &mut self,
+        archive: PathBuf,
+        sources: Vec<PathBuf>,
+        opts: AddOptions,
+        post: AddPost,
+    ) {
         let Some(_seven) = self.seven.clone() else {
             self.message("Lnzip", "未找到 7z 命令。");
             return;
@@ -361,6 +379,9 @@ impl App {
                 let _ = tx.send(TaskEvent::Done(r.map_err(|e| e.to_string())));
             },
         );
+        if let Some(t) = &mut self.task {
+            t.add_post = post;
+        }
     }
 
     pub fn spawn_test(&mut self, archive: PathBuf, pw: Option<String>) {
@@ -447,6 +468,7 @@ impl App {
             self.message("Lnzip", "未找到 7z 命令。");
             return;
         };
+        let archive_existed = archive_path.as_ref().map(|p| p.exists()).unwrap_or(false);
         let (tx, rx): (Sender<TaskEvent>, Receiver<TaskEvent>) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let cancel2 = cancel.clone();
@@ -454,6 +476,7 @@ impl App {
             f(seven, cancel2, tx);
         });
         self.task = Some(Task {
+            archive_existed,
             kind,
             title: kind.title().to_string(),
             target,
@@ -472,6 +495,7 @@ impl App {
             used_password: None,
             out_dir,
             list_result: None,
+            add_post: AddPost::default(),
         });
     }
 
@@ -530,7 +554,19 @@ impl App {
         let out_dir = task.out_dir.clone();
         let used_password = task.used_password.clone();
         let list_result = task.list_result.clone();
+        let add_post = task.add_post.clone();
 
+        let cancelled = task.cancel.load(Ordering::SeqCst);
+        if cancelled || matches!(finished, Ok(255)) {
+            // 取消压缩时清掉半成品档案（WinRAR 同样不留残档）
+            if kind == TaskKind::Add && !task.archive_existed {
+                if let Some(ap) = &archive_path {
+                    let _ = std::fs::remove_file(ap);
+                }
+            }
+            self.msg = "操作已取消".to_string();
+            return;
+        }
         match finished {
             Ok(code) if code <= 1 => match kind {
                 TaskKind::List => {
@@ -559,6 +595,23 @@ impl App {
                 TaskKind::Add => {
                     self.msg = "压缩完成".to_string();
                     let _ = used_password;
+                    // 后置动作：压缩后删除源文件 / 测试压缩的文件
+                    for p in &add_post.delete_sources {
+                        let _ = if p.is_dir() {
+                            std::fs::remove_dir_all(p)
+                        } else {
+                            std::fs::remove_file(p)
+                        };
+                    }
+                    if !add_post.delete_sources.is_empty() {
+                        self.msg = "压缩完成，已删除源文件".to_string();
+                    }
+                    if add_post.test_after {
+                        if let Some(ap) = &archive_path {
+                            let pw = self.pw.session.clone();
+                            self.spawn_test(ap.clone(), pw);
+                        }
+                    }
                     // WinRAR 创建完成后在列表中选中新档案，而不是直接打开它
                     self.reload();
                     if let Some(ap) = &archive_path {
@@ -576,6 +629,7 @@ impl App {
                 }
                 TaskKind::Extract => {
                     self.msg = "解压完成".to_string();
+                    // 只有「解压后打开目标文件夹」勾选时才登记 out_dir
                     if let Some(d) = out_dir {
                         sys::open_with_system(&d);
                     }
@@ -607,15 +661,12 @@ impl App {
                         let retry = match kind {
                             TaskKind::List => Some(crate::dialogs_password::Retry::List(ap.clone())),
                             TaskKind::Test => Some(crate::dialogs_password::Retry::Test(ap.clone())),
-                            TaskKind::Extract => out_dir.clone().map(|dest| {
+                            TaskKind::Extract => self.pending_extract.as_ref().map(|pe| {
                                 crate::dialogs_password::Retry::Extract {
-                                    archive: ap.clone(),
-                                    dest,
-                                    names: Vec::new(),
-                                    opts: ExtractOptions {
-                                        password: None,
-                                        ..Default::default()
-                                    },
+                                    archive: pe.archive.clone(),
+                                    dest: pe.dest.clone(),
+                                    names: pe.names.clone(),
+                                    opts: pe.opts.clone(),
                                 }
                             }),
                             _ => None,
@@ -840,6 +891,13 @@ impl App {
             return;
         }
         self.confirm_delete();
+    }
+
+    /// 「确认文件替换」后的执行
+    pub fn confirm_overwrite(&mut self) {
+        if let Some((path, sources, opts, post)) = self.pending_add.take() {
+            self.spawn_add_with_post(path, sources, opts, post);
+        }
     }
 
     pub fn confirm_delete(&mut self) {

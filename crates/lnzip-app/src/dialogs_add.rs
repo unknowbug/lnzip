@@ -8,7 +8,7 @@ use lnzip_ui::theme::*;
 use lnzip_ui::widgets as w;
 use lnzip_ui::widgets::EditStyle;
 
-use crate::state::App;
+use crate::state::{App, Dialog};
 use crate::sys;
 
 pub const FORMATS: [(&str, &str); 3] = [("7z", "7z"), ("zip", "zip"), ("tar", "tar")];
@@ -99,8 +99,13 @@ impl AddDialog {
         }
     }
 
-    fn options(&self, password: Option<String>) -> AddOptions {
+    fn options(&self, password: Option<String>, sfx: Option<PathBuf>) -> AddOptions {
         AddOptions {
+            excludes: self
+                .exclude
+                .split_whitespace()
+                .map(|s| s.to_string())
+                .collect(),
             format: FORMATS[self.format_idx].0.to_string(),
             level: [0u32, 1, 3, 5, 7, 9][self.level_idx.min(5)],
             method: METHODS[self.method_idx].to_string(),
@@ -109,7 +114,7 @@ impl AddDialog {
             encrypt_headers: true,
             solid: self.solid,
             volume: VOLUMES[self.volume_idx].1.map(|s| s.to_string()),
-            sfx: None,
+            sfx: if self.sfx { sfx } else { None },
             recurse: self.recurse,
             store_paths: self.store_paths,
             work_dir: Some(self.base_dir.clone()),
@@ -224,8 +229,20 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut AddDialog, rect: Rect) -
                 for (label, on) in [
                     ("压缩后删除源文件", &mut d.delete_after),
                     ("创建自解压格式档案", &mut d.sfx),
-                    ("添加恢复记录", &mut d.recovery),
-                    ("锁定压缩文件", &mut d.lock),
+                ] {
+                    let r = Rect::from_min_size(pos2(gb.left() + 12.0, y), vec2(gb.width() - 24.0, 16.0));
+                    if w::checkbox(ui, r, label, *on, true).clicked() {
+                        *on = !*on;
+                    }
+                    y += 18.0;
+                }
+                // 7z 无对应能力：按 WinRAR 的置灰规则禁用，而不是留一个「可点但不生效」的空开关
+                for (label, on) in [("添加恢复记录", &mut d.recovery), ("锁定压缩文件", &mut d.lock)] {
+                    let r = Rect::from_min_size(pos2(gb.left() + 12.0, y), vec2(gb.width() - 24.0, 16.0));
+                    let _ = w::checkbox(ui, r, label, *on, false);
+                    y += 18.0;
+                }
+                for (label, on) in [
                     ("固实压缩档案", &mut d.solid),
                     ("测试压缩的文件", &mut d.test_after),
                 ] {
@@ -337,9 +354,26 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut AddDialog, rect: Rect) -
         if path.exists() && app.archive.as_ref().map(|a| a.path != path).unwrap_or(true) {
             // 覆盖确认由 7z -y 直接处理（WinRAR 会先问，这里保持一致：直接替换）
         }
-        let opts = d.options(app.pw.session.clone());
+        let sfx_mod = app.seven.as_ref().and_then(|s| s.sfx_module());
+        let opts = d.options(app.pw.session.clone(), sfx_mod);
         let sources = d.sources.clone();
-        app.spawn_add(path, sources, opts);
+        let post = crate::state::AddPost {
+            delete_sources: if d.delete_after { sources.clone() } else { Vec::new() },
+            test_after: d.test_after,
+        };
+        // 同名档案覆盖前必须确认（WinRAR 会问）
+        if path.exists() {
+            app.pending_add = Some((path.clone(), sources, opts, post));
+            app.push_dialog(Dialog::Message(Box::new(
+                crate::dialogs_misc::MessageBox::confirm(
+                    "确认文件替换",
+                    &format!("{} 已经存在。\n要替换它吗？", path.display()),
+                    crate::dialogs_misc::MsgKind::ConfirmOverwrite,
+                ),
+            )));
+            return true;
+        }
+        app.spawn_add_with_post(path, sources, opts, post);
         return true;
     }
     close

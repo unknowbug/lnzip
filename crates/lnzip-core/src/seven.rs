@@ -246,24 +246,7 @@ impl SevenZip {
         cancel: &Arc<AtomicBool>,
         cb: impl FnMut(Event),
     ) -> Result<i32, SevenError> {
-        // 开关必须全部在 `--` 之前：`--` 之后的 `-aoa` 会被当成文件名而静默无操作
-        let mut args: Vec<String> = vec!["x".to_string()];
-        args.push(format!("-o{}", dest.display()));
-        args.push("-y".into());
-        args.push(pw_arg(opts.password.as_deref()));
-        args.push("-bsp1".into());
-        args.push("-bb1".into());
-        args.push("-bso0".into());
-        args.push("-bse1".into());
-        if let Some(ao) = opts.overwrite_arg() {
-            args.push(ao.to_string());
-        }
-        if opts.flat {
-            args.push("-e".into());
-        }
-        args.push("--".into());
-        args.push(path_arg(archive));
-        args.extend(names.iter().cloned());
+        let args = extract_args(archive, dest, names, opts);
         self.run_stream(&args, cancel, cb)
     }
 
@@ -275,56 +258,7 @@ impl SevenZip {
         cancel: &Arc<AtomicBool>,
         cb: impl FnMut(Event),
     ) -> Result<i32, SevenError> {
-        // 顺序纪律：所有开关必须在 `--` 之前，`--` 之后只允许档案名与文件实参，
-        // 否则形如 `-ms=on` 的开关会被当成文件名（实测见 knowledge/discovered/7z-cli.md）。
-        let mut args: Vec<String> = vec!["a".to_string()];
-        args.push(format!("-t{}", opts.format));
-        args.push(format!("-mx{}", opts.level));
-        args.push("-y".into());
-        args.push("-bsp1".into());
-        args.push("-bb1".into());
-        args.push("-bso0".into());
-        args.push("-bse1".into());
-        // `a` 不允许传空的 `-p`——7z 会切换到交互式口令输入（实测会卡死）。
-        if let Some(pw) = &opts.password {
-            if !pw.is_empty() {
-                args.push(format!("-p{pw}"));
-                if opts.encrypt_headers {
-                    args.push("-mhe=on".into());
-                }
-            }
-        }
-        args.push(if opts.solid { "-ms=on".into() } else { "-ms=off".into() });
-        if !opts.dict.is_empty() {
-            args.push(format!("-m0={}:d={}", opts.method, opts.dict));
-        }
-        if let Some(v) = &opts.volume {
-            args.push(format!("-v{v}"));
-        }
-        if let Some(mod_path) = &opts.sfx {
-            args.push(format!("-sfx{}", mod_path.display()));
-        }
-        args.push(if opts.recurse { "-r".into() } else { "-r0".into() });
-        if opts.update > 0 {
-            args.push(UPDATE_SWITCHES[(opts.update as usize).min(3)].to_string());
-        }
-        args.push("--".into());
-        args.push(path_arg(archive));
-
-        // 工作目录：显式指定优先，否则取首个源文件的父目录。
-        // 绝不把「等于 cwd 的绝对路径」作为实参——7z 会把它当成扫描根，
-        // 结果是递归整个上级目录（实测见 knowledge/discovered/7z-cli.md）。
-        let work = opts
-            .work_dir
-            .clone()
-            .or_else(|| sources.first().and_then(|p| p.parent().map(|d| d.to_path_buf())));
-        for s in sources {
-            let arg = match &work {
-                Some(w) => relativize(s, w),
-                None => path_arg(s),
-            };
-            args.push(arg);
-        }
+        let (args, work) = add_args(archive, sources, opts);
         self.run_stream_in(&args, work.as_deref(), cancel, cb)
     }
 
@@ -377,12 +311,126 @@ impl SevenZip {
     }
 }
 
+// ---------------------------------------------------------------------------
+// argv 组装（纯函数，可单测——开关矩阵是踩坑最密集的地方）
+// ---------------------------------------------------------------------------
+
+/// 压缩方法 → `-m0` 开关。只有 LZMA/LZMA2 接受 `:d=<字典>`，
+/// PPMd/Deflate 带上 `:d=` 会 `E_INVALIDARG`（实测 7z 26.02）。
+pub fn method_switch(method: &str, dict: &str) -> Option<String> {
+    match method {
+        "LZMA2" | "LZMA" => {
+            if dict.is_empty() {
+                Some(format!("-m0={method}"))
+            } else {
+                Some(format!("-m0={method}:d={dict}"))
+            }
+        }
+        "PPMd" => Some("-m0=PPMd".to_string()),
+        "Deflate" => Some("-m0=Deflate".to_string()),
+        _ => None,
+    }
+}
+
+/// 该格式是否支持 7z 专有开关（`-ms` / `-m0=` / `-mhe`）。
+pub fn is_7z_format(fmt: &str) -> bool {
+    fmt.eq_ignore_ascii_case("7z")
+}
+
+pub fn extract_args(archive: &Path, dest: &Path, names: &[String], opts: &ExtractOptions) -> Vec<String> {
+    // 「不保留文件夹结构」用 `e` 命令，而不是 `x -e`（26.02 无此开关）
+    let mut args: Vec<String> = vec![if opts.flat { "e" } else { "x" }.to_string()];
+    args.push(format!("-o{}", dest.display()));
+    args.push("-y".into());
+    args.push(pw_arg(opts.password.as_deref()));
+    args.push("-bsp1".into());
+    args.push("-bb1".into());
+    args.push("-bso0".into());
+    args.push("-bse1".into());
+    if let Some(ao) = opts.overwrite_arg() {
+        args.push(ao.to_string());
+    }
+    args.push("--".into());
+    args.push(path_arg(archive));
+    args.extend(names.iter().cloned());
+    args
+}
+
+/// 返回 (argv, 工作目录)。
+pub fn add_args(archive: &Path, sources: &[PathBuf], opts: &AddOptions) -> (Vec<String>, Option<PathBuf>) {
+    let fmt = opts.format.as_str();
+    let mut args: Vec<String> = vec!["a".to_string()];
+    args.push(format!("-t{fmt}"));
+    args.push(format!("-mx{}", opts.level));
+    args.push("-y".into());
+    args.push("-bsp1".into());
+    args.push("-bb1".into());
+    args.push("-bso0".into());
+    args.push("-bse1".into());
+    // `a` 不允许传空的 `-p`——7z 会切换到交互式口令输入（实测会卡死）
+    if let Some(pw) = &opts.password {
+        if !pw.is_empty() {
+            args.push(format!("-p{pw}"));
+            // 文件名加密只有 7z 格式支持
+            if opts.encrypt_headers && is_7z_format(fmt) {
+                args.push("-mhe=on".into());
+            }
+        }
+    }
+    // 7z 专有：固实 / 压缩方法 / 更新方式
+    if is_7z_format(fmt) {
+        args.push(if opts.solid { "-ms=on".into() } else { "-ms=off".into() });
+        if let Some(m) = method_switch(&opts.method, &opts.dict) {
+            args.push(m);
+        }
+        if opts.update > 0 {
+            args.push(UPDATE_SWITCHES[(opts.update as usize).min(3)].to_string());
+        }
+    }
+    if let Some(v) = &opts.volume {
+        args.push(format!("-v{v}"));
+    }
+    if let Some(mod_path) = &opts.sfx {
+        args.push(format!("-sfx{}", mod_path.display()));
+    }
+    if opts.store_paths {
+        args.push("-spf".into());
+    }
+    for m in &opts.excludes {
+        let m = m.trim();
+        if !m.is_empty() {
+            args.push(format!("-x!{m}"));
+        }
+    }
+    args.push(if opts.recurse { "-r".into() } else { "-r0".into() });
+    args.push("--".into());
+    args.push(path_arg(archive));
+
+    // 工作目录：显式指定优先，否则取首个源文件父目录。
+    // 源 == 工作目录时用 `.`，绝不用绝对路径（7z 会把它当扫描根）。
+    let work = opts
+        .work_dir
+        .clone()
+        .or_else(|| sources.first().and_then(|p| p.parent().map(|d| d.to_path_buf())));
+    for s in sources {
+        args.push(match &work {
+            Some(w) if opts.store_paths => path_arg(s),
+            Some(w) => relativize(s, w),
+            None => path_arg(s),
+        });
+    }
+    (args, work)
+}
+
 /// 「更新方式」对应的 7z 更新开关
+/// 索引与 WinRAR「更新方式」四档对应：添加并替换 / 添加并更新 / 刷新现有 / 同步。
+/// 取值必须落在合法位集合内（p,q∈{0,1,3}、r∈{0,2,3}、x,y,z∈{0..3}），
+/// 否则 7z 直接 `incorrect update switch`（exit 7）。
 pub const UPDATE_SWITCHES: [&str; 4] = [
     "",
-    "-up0q0r2x2y2z2",
-    "-up2q2r2x2y2z2",
     "-up0q3r2x1y2z1",
+    "-up3q3r2x1y1z1",
+    "-up0q0r2x2y2z2",
 ];
 
 /// `LNZIP_DEBUG=1` 时把每次 7z 调用的 argv 与工作目录打到 stderr（动作审计用）。
@@ -499,6 +547,8 @@ pub struct AddOptions {
     pub work_dir: Option<PathBuf>,
     /// 更新方式 0=添加并替换 1=添加并更新 2=刷新 3=同步
     pub update: u8,
+    /// 排除掩码（`-x!<mask>`）
+    pub excludes: Vec<String>,
 }
 
 impl Default for AddOptions {
@@ -517,6 +567,7 @@ impl Default for AddOptions {
             store_paths: false,
             work_dir: None,
             update: 0,
+            excludes: Vec::new(),
         }
     }
 }
@@ -734,5 +785,115 @@ mod tests {
             }
         });
         assert_eq!(pcts, vec![0, 47]);
+    }
+
+    // -- argv 组装矩阵（审查发现 4 个阻断项全部落在这张表上） ------------
+
+    fn dashdash_index(args: &[String]) -> usize {
+        args.iter().position(|a| a == "--").expect("必须有 -- 分隔符")
+    }
+
+    #[test]
+    fn argv_switch_order() {
+        let mut opts = AddOptions::default();
+        opts.work_dir = Some(PathBuf::from("/t/src"));
+        let (args, _) = add_args(Path::new("/t/a.7z"), &[PathBuf::from("/t/src")], &opts);
+        let i = dashdash_index(&args);
+        // `--` 之前只允许开关（以 - 开头），之后只允许档案名与文件实参
+        for a in &args[1..i] {
+            assert!(a.starts_with('-'), "`--` 之前出现非开关实参: {a} -> {args:?}");
+        }
+        assert_eq!(args[i + 1], "/t/a.7z");
+        assert_eq!(args.last().unwrap(), ".");
+    }
+
+    #[test]
+    fn argv_zip_has_no_7z_only_switches() {
+        let mut opts = AddOptions::default();
+        opts.format = "zip".into();
+        opts.solid = true;
+        opts.dict = "16m".into();
+        opts.password = Some("pw".into());
+        opts.encrypt_headers = true;
+        opts.update = 1;
+        let (args, _) = add_args(Path::new("/t/a.zip"), &[PathBuf::from("/t/src")], &opts);
+        let joined = args.join(" ");
+        for bad in ["-ms=", "-m0=", "-mhe=", "-up"] {
+            assert!(!joined.contains(bad), "zip 不该出现 {bad}: {joined}");
+        }
+        assert!(joined.contains("-ppw"), "缺口令开关: {joined}");
+        assert!(joined.contains("-tzip"));
+    }
+
+    #[test]
+    fn argv_tar_has_no_compression_switches() {
+        let mut opts = AddOptions::default();
+        opts.format = "tar".into();
+        let (args, _) = add_args(Path::new("/t/a.tar"), &[PathBuf::from("/t/src")], &opts);
+        let joined = args.join(" ");
+        for bad in ["-ms=", "-m0=", "-mhe="] {
+            assert!(!joined.contains(bad), "tar 不该出现 {bad}: {joined}");
+        }
+        assert!(joined.contains("-ttar"));
+    }
+
+    #[test]
+    fn argv_method_switches() {
+        assert_eq!(method_switch("LZMA2", "16m").unwrap(), "-m0=LZMA2:d=16m");
+        assert_eq!(method_switch("LZMA", "").unwrap(), "-m0=LZMA");
+        assert_eq!(method_switch("PPMd", "16m").unwrap(), "-m0=PPMd");
+        assert_eq!(method_switch("Deflate", "64m").unwrap(), "-m0=Deflate");
+        assert!(method_switch("Bogus", "1m").is_none());
+    }
+
+    #[test]
+    fn argv_update_switches_are_legal() {
+        // 合法位（实测 7z 26.02）：p,q ∈ {0,1,3}；r ∈ {0,2,3}；x,y,z ∈ {0,1,2,3}
+        for sw in UPDATE_SWITCHES.iter().filter(|s| !s.is_empty()) {
+            let body: Vec<char> = sw.trim_start_matches("-u").chars().collect();
+            assert_eq!(body.len(), 12, "开关形状不对: {sw}");
+            for pair in body.chunks(2) {
+                let letter = pair[0];
+                let state = pair[1].to_digit(10).unwrap_or_else(|| panic!("状态必须是数字: {sw}"));
+                let legal = match letter {
+                    'p' | 'q' => matches!(state, 0 | 1 | 3),
+                    'r' => matches!(state, 0 | 2 | 3),
+                    'x' | 'y' | 'z' => state <= 3,
+                    _ => panic!("非法字母 {letter}: {sw}"),
+                };
+                assert!(legal, "非法状态位 {letter}{state}: {sw}");
+            }
+        }
+    }
+
+    #[test]
+    fn argv_flat_extract_uses_e_command() {
+        let mut opts = ExtractOptions::default();
+        opts.flat = true;
+        let args = extract_args(Path::new("/t/a.7z"), Path::new("/tmp/out"), &["src/a.txt".into()], &opts);
+        assert_eq!(args[0], "e", "扁平化解压必须用 e 命令");
+        assert!(!args.iter().any(|a| a == "-e"), "26.02 没有 -e 开关");
+        let i = dashdash_index(&args);
+        assert!(args[i + 1].ends_with("a.7z"));
+        assert_eq!(args[i + 2], "src/a.txt");
+
+        opts.flat = false;
+        let args2 = extract_args(Path::new("/t/a.7z"), Path::new("/tmp/out"), &[], &opts);
+        assert_eq!(args2[0], "x");
+    }
+
+    #[test]
+    fn argv_excludes_and_spf() {
+        let mut opts = AddOptions::default();
+        opts.excludes = vec!["*.tmp".into(), " *.log ".into(), "".into()];
+        opts.store_paths = true;
+        let (args, _) = add_args(Path::new("/t/a.7z"), &[PathBuf::from("/t/src/a.txt")], &opts);
+        let joined = args.join(" ");
+        assert!(joined.contains("-x!*.tmp"), "{joined}");
+        assert!(joined.contains("-x!*.log"), "{joined}");
+        assert!(!joined.contains("-x! "), "空掩码不该出现: {joined}");
+        assert!(joined.contains("-spf"), "{joined}");
+        // store_paths 时源路径保持绝对
+        assert!(args.contains(&"/t/src/a.txt".to_string()), "{joined}");
     }
 }

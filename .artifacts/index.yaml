@@ -10,6 +10,17 @@ artifacts:
     evidence: 本机 7z 26.02 实测命令输出（P1-P8）
     created: 2026-12-08
 
+  - id: argv-matrix-tests
+    module: core-seven
+    path: crates/lnzip-core/src/seven.rs
+    kind: regression
+    status: candidate
+    producer: lead
+    evidence: >-
+      r1 审查 4 个阻断项（zip/tar 开关、-e、PPMd/Deflate、-up 非法位）的回归测试，
+      位于 seven.rs `mod tests` 的 argv_* 六条；`cargo test -p lnzip-core` 15 passed
+    created: 2026-12-08
+
   - id: ui-metrics
     module: ui-theme
     path: crates/lnzip-ui/src/theme.rs
@@ -34,5 +45,11 @@ artifacts:
     kind: impl
     status: candidate
     producer: lead
-    evidence: 单测 slt_parse / percent_parse / token_split 全绿；端到端 7z 调用日志见 knowledge/discovered/7z-cli.md
+    evidence: >-
+      解析器单测（slt_parse / percent_parse / token_split）全绿；
+      argv 组装有 6 条矩阵单测（开关顺序 / zip 无 7z 专有开关 / tar 无压缩开关 /
+      方法映射 / 更新开关合法位 / 扁平化用 e 命令 / 排除与 -spf）。
+      端到端 argv 证据见 knowledge/discovered/7z-cli.md §6.5（25 条实测）。
+      限定：仅覆盖 7z 26.02 + 本机 p7zip 布局；zip 的 `-up` 更新方式未测。
     created: 2026-12-08
+    updated: 2026-12-08 (r1 审查后：原表述「规避逻辑已写死」被复测推翻，已降级为矩阵+单测口径)

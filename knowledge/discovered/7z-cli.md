@@ -74,6 +74,29 @@ cd /tmp/rar && 7z a -r -- rar.7z /tmp/rar
 7z 会把 `/tmp/rar` 当成扫描根，实际递归整个 `/tmp`（含无权限的 systemd-private 目录），
 产生大量 `WARNING: errno=2/13`。正确写法：`7z a -- rar.7z .`（cwd 即目标目录，用 `.`）。
 
+## 6.5 开关-格式矩阵（r1 审查后用测试锁定，`seven.rs` 有单测）
+
+| 开关 | 7z | zip | tar | 备注 |
+|---|---|---|---|---|
+| `-ms=on/off`（固实） | ✅ | ❌ `E_INVALIDARG` | ❌ | 仅 7z |
+| `-m0=LZMA2:d=16m` | ✅ | ❌ | ❌ | zip 只认 `-m0=Deflate` |
+| `-m0=LZMA:d=16m` | ✅ | ❌ | ❌ | |
+| `-m0=PPMd`（不带 `:d=`） | ✅ | ❌ | ❌ | 带 `:d=` → `E_INVALIDARG` |
+| `-m0=Deflate`（不带 `:d=`） | ✅ | ✅ | ❌ | 带 `:d=` → `E_INVALIDARG` |
+| `-mhe=on`（加密文件名） | ✅ | ❌ | ❌ | |
+| `-p<pass>` | ✅ | ✅ | ✅ | |
+| `-v<size>` | ✅ | ✅ | ✅ | `-v`+`-mhe` 组合已实测通过 |
+| `-spf`（存绝对路径） | ✅ | ✅ | ✅ | 归档内层为完整路径 |
+| `-x!<mask>`（排除） | ✅ | ✅ | ✅ | 掩码前不能有空格 |
+| `-up…`（更新方式） | ✅ | 未测 | 未测 | 见下 |
+
+**更新开关合法位（逐个探测）**：字母 `p,q,r,x,y,z`，状态位 `p,q ∈ {0,1,3}`、`r ∈ {0,2,3}`、`x,y,z ∈ {0..3}`。
+违反则 exit 7 `incorrect update switch command`（例：`-up2q2r2x2y2z2` 因 `p2`/`q2` 非法）。
+本程序用到的四档：空 / `-up0q3r2x1y2z1` / `-up3q3r2x1y1z1` / `-up0q0r2x2y2z2`。
+
+**「不保留文件夹结构」不是开关而是命令**：`x -e` → exit 7 `Unknown switch: -e`；
+正确写法是 `7z e`（`e` 命令只解文件、扁平化）。
+
 ## 7. 退出码
 
 | 码 | 含义 | Lnzip 处理 |

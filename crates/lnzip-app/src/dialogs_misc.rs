@@ -15,6 +15,7 @@ use crate::state::{App, Settings};
 pub enum MsgKind {
     Info,
     ConfirmDelete,
+    ConfirmOverwrite,
 }
 
 pub struct MessageBox {
@@ -65,10 +66,15 @@ pub fn draw_message(app: &mut App, ctx: &egui::Context, d: &mut MessageBox, rect
         }
     });
     if ok {
-        if d.kind == MsgKind::ConfirmDelete {
-            app.confirm_delete();
+        match d.kind {
+            MsgKind::ConfirmDelete => app.confirm_delete(),
+            MsgKind::ConfirmOverwrite => app.confirm_overwrite(),
+            MsgKind::Info => {}
         }
         return true;
+    }
+    if cancel && d.kind == MsgKind::ConfirmOverwrite {
+        app.pending_add = None;
     }
     if cancel {
         close = true;
@@ -268,11 +274,13 @@ fn font_font() -> egui::FontId {
 pub struct OptionsDialog {
     pub tab: usize,
     pub seven_note: String,
+    /// 编辑中的设置副本（跨帧保留；点「确定/应用」才写回 app.settings）
+    pub draft: Settings,
 }
 
 impl OptionsDialog {
-    pub fn new(_s: &Settings, seven_note: &str) -> Self {
-        Self { tab: 0, seven_note: seven_note.to_string() }
+    pub fn new(s: &Settings, seven_note: &str) -> Self {
+        Self { tab: 0, seven_note: seven_note.to_string(), draft: s.clone() }
     }
 }
 
@@ -281,10 +289,6 @@ pub fn draw_options(app: &mut App, ctx: &egui::Context, d: &mut OptionsDialog, r
     let mut do_ok = false;
     let mut do_apply = false;
     let seven = d.seven_note.clone();
-    let s = app.settings.clone();
-
-    // 先用副本承接编辑，确定后写回
-    let mut draft = s;
 
     crate::dialogs::ui_at(ctx, egui::Id::unique(("optsdlg", rect.left() as i32)), rect, |ui| {
         let (body, x) = crate::dialogs::frame(ui, rect, "设置");
@@ -300,24 +304,24 @@ pub fn draw_options(app: &mut App, ctx: &egui::Context, d: &mut OptionsDialog, r
         match d.tab {
             0 => {
                 let ck1 = Rect::from_min_size(pos2(content.left() + 4.0, content.top() + 6.0), vec2(content.width(), 16.0));
-                if w::checkbox(ui, ck1, "显示工具栏", draft.show_toolbar, true).clicked() {
-                    draft.show_toolbar = !draft.show_toolbar;
+                if w::checkbox(ui, ck1, "显示工具栏", d.draft.show_toolbar, true).clicked() {
+                    d.draft.show_toolbar = !d.draft.show_toolbar;
                 }
                 let ck2 = Rect::from_min_size(pos2(content.left() + 4.0, ck1.bottom() + 6.0), vec2(content.width(), 16.0));
-                if w::checkbox(ui, ck2, "显示状态栏", draft.show_statusbar, true).clicked() {
-                    draft.show_statusbar = !draft.show_statusbar;
+                if w::checkbox(ui, ck2, "显示状态栏", d.draft.show_statusbar, true).clicked() {
+                    d.draft.show_statusbar = !d.draft.show_statusbar;
                 }
                 let ck3 = Rect::from_min_size(pos2(content.left() + 4.0, ck2.bottom() + 6.0), vec2(content.width(), 16.0));
-                if w::checkbox(ui, ck3, "删除前确认", draft.confirm_delete, true).clicked() {
-                    draft.confirm_delete = !draft.confirm_delete;
+                if w::checkbox(ui, ck3, "删除前确认", d.draft.confirm_delete, true).clicked() {
+                    d.draft.confirm_delete = !d.draft.confirm_delete;
                 }
                 let ck4 = Rect::from_min_size(pos2(content.left() + 4.0, ck3.bottom() + 6.0), vec2(content.width(), 16.0));
-                if w::checkbox(ui, ck4, "打开加密档案时自动试用密码管理器中的密码", draft.auto_try_passwords, true).clicked() {
-                    draft.auto_try_passwords = !draft.auto_try_passwords;
+                if w::checkbox(ui, ck4, "打开加密档案时自动试用密码管理器中的密码", d.draft.auto_try_passwords, true).clicked() {
+                    d.draft.auto_try_passwords = !d.draft.auto_try_passwords;
                 }
                 let ck5 = Rect::from_min_size(pos2(content.left() + 4.0, ck4.bottom() + 6.0), vec2(content.width(), 16.0));
-                if w::checkbox(ui, ck5, "文件夹排在文件前面", draft.dirs_first, true).clicked() {
-                    draft.dirs_first = !draft.dirs_first;
+                if w::checkbox(ui, ck5, "文件夹排在文件前面", d.draft.dirs_first, true).clicked() {
+                    d.draft.dirs_first = !d.draft.dirs_first;
                 }
                 ui.painter().with_clip_rect(content).text(
                     pos2(content.left() + 4.0, ck5.bottom() + 22.0),
@@ -346,7 +350,7 @@ pub fn draw_options(app: &mut App, ctx: &egui::Context, d: &mut OptionsDialog, r
                         match label {
                             "密码管理器…" => app.open_password_manager(),
                             "保存设置" => {
-                                draft.save(&crate::sys::config_path());
+                                d.draft.save(&crate::sys::config_path());
                                 app.msg = "设置已保存".to_string();
                             }
                             _ => crate::sys::open_with_system(&crate::sys::config_dir()),
@@ -375,11 +379,11 @@ pub fn draw_options(app: &mut App, ctx: &egui::Context, d: &mut OptionsDialog, r
     });
 
     if do_apply || do_ok {
-        app.settings.show_toolbar = draft.show_toolbar;
-        app.settings.show_statusbar = draft.show_statusbar;
-        app.settings.confirm_delete = draft.confirm_delete;
-        app.settings.auto_try_passwords = draft.auto_try_passwords;
-        app.settings.dirs_first = draft.dirs_first;
+        app.settings.show_toolbar = d.draft.show_toolbar;
+        app.settings.show_statusbar = d.draft.show_statusbar;
+        app.settings.confirm_delete = d.draft.confirm_delete;
+        app.settings.auto_try_passwords = d.draft.auto_try_passwords;
+        app.settings.dirs_first = d.draft.dirs_first;
         app.settings.save(&crate::sys::config_path());
         app.sort_rows();
         app.msg = "设置已应用".to_string();

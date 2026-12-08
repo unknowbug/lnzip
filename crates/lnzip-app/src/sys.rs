@@ -36,6 +36,49 @@ pub fn default_start_dir() -> PathBuf {
 }
 
 
+/// 以 0600 权限原子写入（先写 tmp 再 rename），避免崩溃时留下半截配置。
+pub fn write_private(path: &Path, contents: &str) {
+    use std::io::Write;
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    let write = || -> std::io::Result<()> {
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .open(&tmp)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
+        f.write_all(contents.as_bytes())?;
+        f.sync_all()?;
+        Ok(())
+    };
+    if write().is_ok() {
+        let _ = std::fs::rename(&tmp, path);
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+/// 一次性告警（同一进程内同类告警只打一次 stderr）
+pub fn warn_once(msg: &str) {
+    use std::sync::Mutex;
+    use std::sync::OnceLock;
+    static SEEN: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+    let seen = SEEN.get_or_init(|| Mutex::new(Vec::new()));
+    let mut guard = seen.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.iter().any(|m| m == msg) {
+        return;
+    }
+    guard.push(msg.to_string());
+    eprintln!("[warn] {msg}");
+}
+
 // ---------------------------------------------------------------------------
 // 时间
 // ---------------------------------------------------------------------------
@@ -312,10 +355,7 @@ impl Settings {
             self.cols.iter().map(|c| format!("{c:.0}")).collect::<Vec<_>>().join(",")
         ));
         out.push_str(&format!("win={:.0},{:.0}\n", self.win[0], self.win[1]));
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(path, out);
+        write_private(path, &out);
     }
 }
 
