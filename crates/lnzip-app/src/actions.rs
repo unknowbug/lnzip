@@ -289,6 +289,33 @@ impl App {
         opts: ExtractOptions,
         open_after: bool,
     ) {
+        // 口令先按「会话 → 匹配条目 → 其余条目」试一遍（与列目录同一套顺序），
+        // 试不出来才交给拾取/弹框，避免明明存了口令还提示"密码不正确"。
+        let mut opts = opts;
+        if opts.password.is_none() {
+            let cands = self.pw.candidates(&archive, self.settings.auto_try_passwords);
+            if lnzip_core::rarfallback::looks_like_rar(&archive) {
+                // RAR 的头部常常不加密：`unrar l` 不给口令也能成功，
+                // 所以**不能用列目录结果判断口令对错**（会把空口令当成有效口令）。
+                // 这里直接取第一个非空候选去解压；解压时口令错了会走"弹框重试"。
+                if let Some(c) = cands.into_iter().find(|c| !c.is_empty()) {
+                    opts.password = Some(c);
+                }
+            } else {
+                for c in cands {
+                    let ok = self
+                        .seven
+                        .clone()
+                        .map(|seven| seven.list(&archive, Some(&c)).is_ok())
+                        .unwrap_or(false);
+                    if ok {
+                        opts.password = Some(c);
+                        break;
+                    }
+                }
+            }
+        }
+
         // ── 解压前置检查：一个字都还没写盘 ────────────────────────────────
         // ① 口令先验：7z/unrar 只读文件头就能判出口令对不对，错的话直接弹口令框，
         //    绝不"解到一半失败"在目标目录留下残骸。
@@ -423,11 +450,9 @@ impl App {
         // ① 口令
         let is_rar = lnzip_core::rarfallback::looks_like_rar(archive);
         let pw_ok = if is_rar {
-            match lnzip_core::rarfallback::verify_password(archive, opts.password.as_deref()) {
-                Ok(true) => true,
-                Ok(false) => false,
-                Err(_) => true, // 工具缺失/其它错误：交给后面的真正解压去报
-            }
+            // RAR 头部可能不加密 →列目录成功不代表口令可用，这里不做预判，
+            // 交给解压自己报「Incorrect password」，再弹框。
+            true
         } else if let Some(seven) = self.seven.clone() {
             match seven.list(archive, opts.password.as_deref()) {
                 Ok(l) => {
@@ -970,34 +995,8 @@ impl App {
                     || log.contains("Cannot delete output folder")
                     || log.contains("Directory not empty")
                 {
-                    // 「要写文件，但同名是目录」这种冲突 `-aoa` 解不了（EISDIR）。
-                    // 自动用 `-aou`（自动重命名）重解一次：冲突条目写成 `名字_1`，
-                    // 其余照常，不删用户任何东西。
-                    let already_renamed = self
-                        .task
-                        .as_ref()
-                        .map(|t| t.renamed_retry)
-                        .unwrap_or(false);
-                    if !already_renamed {
-                        if let Some(pe) = self.pending_extract.clone() {
-                            let mut opts2 = pe.opts.clone();
-                            opts2.overwrite = lnzip_core::seven::Overwrite::Rename;
-                            self.msg = "有条目与已有目录同名，改用自动重命名重解".to_string();
-                            let tool = Self::pick_tool(&pe.archive);
-                            self.spawn_extract_with(
-                                pe.archive.clone(),
-                                pe.dest.clone(),
-                                pe.names.clone(),
-                                opts2,
-                                pe.open_after,
-                                tool,
-                            );
-                            if let Some(t) = &mut self.task {
-                                t.renamed_retry = true;
-                            }
-                            return;
-                        }
-                    }
+                    // 不再自动"整包重解"：那会在条目多、个别条目写不出时反复重跑
+                    // 整个档案（用户实测过"循环 4 圈"）。这里只报告事实。
                     self.msg = "部分条目未能解出".to_string();
                     let dest = self
                         .pending_extract
@@ -1007,11 +1006,11 @@ impl App {
                     self.message(
                         "Lnzip",
                         &format!(
-                            "有条目没能写出（磁盘上已有同名目录/文件挡住）：\n{}\n\n\
+                            "有些条目没能写出（磁盘上已有同名目录/文件，或文件名不合法）：\n{}\n\n\
                              目标目录：{dest}\n\n\
-                             其余条目已正常解出。这一类冲突 Linux 无法靠覆盖解决\
-                             （不能把目录变成文件），删掉挡路的那几个即可。",
-                            log.lines().take(3).collect::<Vec<_>>().join("\n")
+                             其余条目已正常解出。要处理这类冲突，可在解压对话框把\
+                             「覆盖方式」改成「自动重命名文件」后重解。",
+                            log.lines().take(4).collect::<Vec<_>>().join("\n")
                         ),
                     );
                 } else {

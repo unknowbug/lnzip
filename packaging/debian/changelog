@@ -1,3 +1,14 @@
+lnzip (1.3.23-1) UNRELEASED; urgency=medium
+
+  * 修「无限循环解压」的真凶：冲突分支会**整包重解**（换 -aou 再跑一遍），
+    条目多（2 万+）时每轮十几秒，看起来就是循环。现在不再自动重解，
+    只报告未写出的条目，并在提示里给出「覆盖方式 → 自动重命名」的做法。
+  * 修「明明存了口令还提示密码不正确」：RAR 头部常常不加密，`unrar l` 无口令
+    也成功，不能拿它判断口令对错。RAR 现在直接取密码管理器里第一个非空候选
+    去解压，口令错再由解压自身报错并弹框。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Tue, 09 Dec 2025 11:30:00 +0800
+
 lnzip (1.3.22-1) UNRELEASED; urgency=medium
 
   * 自动换后端（7z → unrar）最多重试 2 次，超过即停并给出 `unrar x` 手工命令，
