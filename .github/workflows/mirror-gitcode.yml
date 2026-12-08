@@ -1,0 +1,68 @@
+name: mirror-gitcode
+
+# 把 GitHub 仓库自动镜像到 GitCode（https://gitcode.com/xiao19881026/lnzip）。
+#
+# 需要一次性配置（GitHub 仓库 → Settings）：
+#   Secrets  → GITCODE_TOKEN = GitCode 访问令牌（仓库读写权限）
+#   Variables→ GITCODE_USER  = GitCode 用户名（可选，默认 xiao19881026）
+#
+# 没配 GITCODE_TOKEN 时本 workflow 会**跳过**并在日志里提示，不会让 CI 变红。
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror-gitcode
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: 读取配置
+        id: cfg
+        env:
+          TOKEN: ${{ secrets.GITCODE_TOKEN }}
+          USER: ${{ vars.GITCODE_USER }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::notice title=跳过镜像::未配置 secrets.GITCODE_TOKEN，详见 README「镜像同步到 GitCode」"
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=0" >> "$GITHUB_OUTPUT"
+            echo "user=${USER:-xiao19881026}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.cfg.outputs.skip == '0'
+        with:
+          fetch-depth: 0        # 要全部历史与 tag 才能镜像
+
+      - name: 镜像推送到 GitCode
+        if: steps.cfg.outputs.skip == '0'
+        env:
+          GITCODE_USER: ${{ steps.cfg.outputs.user }}
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+          GITCODE_OWNER: xiao19881026
+          GITCODE_REPO: lnzip
+        run: |
+          set -euo pipefail
+          # tag 事件下 checkout 是 detached HEAD，本地没有 main 分支，
+          # 直接推 refs/heads/* 会变成「删光远程分支」。先把远端分支落成本地分支。
+          git fetch --prune --tags origin '+refs/heads/*:refs/remotes/origin/*'
+          for b in $(git for-each-ref --format='%(refname:strip=3)' refs/remotes/origin | grep -vx HEAD || true); do
+            git branch -f "$b" "refs/remotes/origin/$b"
+          done
+          echo "将镜像的分支：$(git for-each-ref --format='%(refname:short)' refs/heads | tr '\n' ' ')"
+          echo "将镜像的 tag：$(git tag | wc -l) 个"
+          bash scripts/sync-gitcode.sh --https
+
+      - name: 汇总
+        if: steps.cfg.outputs.skip == '0'
+        run: echo "✅ 已同步到 https://gitcode.com/xiao19881026/lnzip"

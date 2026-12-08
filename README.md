@@ -213,7 +213,17 @@ scripts/sync-gitcode.sh --dry-run     # 先看会推哪些 refs
 scripts/sync-gitcode.sh               # 镜像推送（branches + tags，与本地完全一致）
 ```
 
-认证二选一（脚本自动探测）：
+**自动镜像**：`.github/workflows/mirror-gitcode.yml` 在每次 push（main / tag）后把仓库镜像到 GitCode。
+只需在 GitHub 仓库设置里加两项：
+
+```bash
+gh secret   set GITCODE_TOKEN --repo unknowbug/lnzip   # 粘贴 GitCode 访问令牌（仓库读写）
+gh variable set GITCODE_USER  --repo unknowbug/lnzip --body xiao19881026   # 可选
+```
+
+没配令牌时该 workflow 会跳过并打一条 notice，不会让 CI 变红。
+
+**手动同步**：认证二选一（脚本自动探测）：
 
 | 方式 | 配置 |
 |---|---|
