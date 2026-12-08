@@ -384,60 +384,48 @@ impl App {
             return false;
         }
 
-        // ② 路径冲突：只查文件↔目录撞名（这种覆盖不掉）
-        let entries: Vec<String> = if names.is_empty() {
+        // ② 路径冲突：只查文件↔目录撞名（这种覆盖策略救不了，提前拒绝比事后留残骸好）
+        let entries: Vec<(String, bool)> = if names.is_empty() {
             self.archive
                 .as_ref()
-                .map(|a| a.entries.iter().map(|e| e.name.clone()).collect())
+                .map(|a| a.entries.iter().map(|e| (e.name.clone(), e.is_dir)).collect())
                 .unwrap_or_default()
         } else {
-            names.to_vec()
+            names
+                .iter()
+                .map(|n| {
+                    let is_dir = self
+                        .archive
+                        .as_ref()
+                        .and_then(|a| a.entries.iter().find(|e| &e.name == n))
+                        .map(|e| e.is_dir)
+                        .unwrap_or(false);
+                    (n.clone(), is_dir)
+                })
+                .collect()
         };
-        for name in entries.iter().take(20000) {
-            let rel = name.trim_start_matches('/');
-            if rel.is_empty() {
-                continue;
-            }
-            // 逐级检查：只要某一级在目标里是**文件**，就无解
-            let mut cur = dest.to_path_buf();
-            let comps: Vec<&str> = rel.split('/').collect();
-            for (i, c) in comps.iter().enumerate() {
-                cur.push(c);
-                let last = i + 1 == comps.len();
-                match std::fs::symlink_metadata(&cur) {
-                    Ok(md) => {
-                        if last && md.is_dir() {
-                            // 要写文件，但同名是目录 → 冲突
-                            self.msg = "解压目标冲突".to_string();
-                            self.message(
-                                "Lnzip",
-                                &format!(
-                                    "目标里已经有同名**文件夹**，这次要写的是文件：\n{}\n\n\
-                                     目标目录：{}\n\n\
-                                     删除这些残留后重试（多半是上次解压中断留下的）。",
-                                    cur.display(),
-                                    dest.display()
-                                ),
-                            );
-                            return false;
-                        }
-                        if !last && !md.is_dir() {
-                            self.msg = "解压目标冲突".to_string();
-                            self.message(
-                                "Lnzip",
-                                &format!(
-                                    "目标里已经有同名**文件**，挡住了要写的目录：\n{}\n\n\
-                                     目标目录：{}",
-                                    cur.display(),
-                                    dest.display()
-                                ),
-                            );
-                            return false;
-                        }
-                    }
-                    Err(_) => break, // 后面的层级还不存在，不会冲突
-                }
-            }
+        if let Some(c) = lnzip_core::pathcheck::find_conflict(dest, &entries) {
+            self.msg = "解压目标冲突".to_string();
+            let why = if c.want_file_found_dir {
+                format!(
+                    "要写文件，但同名已是**文件夹**：\n{}\n\n多半是上次解压中断留下的目录。",
+                    c.path.display()
+                )
+            } else {
+                format!(
+                    "要建文件夹，但同名已是**文件**：\n{}\n\n这个文件挡住了整个目录。",
+                    c.path.display()
+                )
+            };
+            self.message(
+                "Lnzip",
+                &format!(
+                    "{why}\n\n目标目录：{}\n档案条目：{}\n\n这类冲突覆盖不掉，删掉挡路的那一项后重试即可（这次还没有写入任何文件）。",
+                    dest.display(),
+                    c.entry
+                ),
+            );
+            return false;
         }
         true
     }

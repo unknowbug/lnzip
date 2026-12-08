@@ -5,6 +5,7 @@ pub mod seven;
 pub mod zipfix;
 pub mod zipmethod;
 pub mod rarfallback;
+pub mod pathcheck;
 
 pub use model::*;
 pub use seven::*;
