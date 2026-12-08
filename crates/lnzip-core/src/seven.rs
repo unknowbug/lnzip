@@ -384,7 +384,7 @@ pub fn add_args(archive: &Path, sources: &[PathBuf], opts: &AddOptions) -> (Vec<
             args.push(m);
         }
         if opts.update > 0 {
-            args.push(UPDATE_SWITCHES[(opts.update as usize).min(3)].to_string());
+            args.push(UPDATE_SWITCHES[(opts.update as usize).min(UPDATE_SWITCHES.len() - 1)].to_string());
         }
     }
     if let Some(v) = &opts.volume {
@@ -430,10 +430,12 @@ pub fn add_args(archive: &Path, sources: &[PathBuf], opts: &AddOptions) -> (Vec<
 /// 「更新方式」对应的 7z 更新开关
 /// 更新方式：只保留 7z 上语义可验证的两档。
 ///
-/// 实测结论（`/tmp/rf` 受控实验）：WinRAR 的「刷新现有文件」「同步档案内容」无法用 7z 的
-/// `-u…` 忠实实现——把目录作为实参时，`-uq0` 之类的状态位并不能阻止新增文件被加入。
-/// 与其留一个"标签对、行为错"的选项，这里只暴露真正成立的两档。
-pub const UPDATE_SWITCHES: [&str; 2] = ["", "-up1q1r2x1y1z1"];
+/// 实测结论（受控实验，见 `knowledge/discovered/7z-cli.md`）：
+/// * WinRAR 的「刷新现有文件」「同步档案内容」无法用 7z 的 `-u…` 忠实实现——
+///   目录作实参时 `-uq0` 之类状态位挡不住新增文件入档；
+/// * 「添加并更新」必须用 `y2`（更新已改条目），`y1` 只会保留旧条目、文件内容不变。
+/// 因此只暴露两档真正成立的值。
+pub const UPDATE_SWITCHES: [&str; 2] = ["", "-up1q1r2x1y2z1"];
 
 /// 更新方式下拉的文案（与 `UPDATE_SWITCHES` 一一对应）
 pub const UPDATE_LABELS: [&str; 2] = ["添加并替换文件", "添加并更新文件"];
@@ -914,5 +916,53 @@ mod tests {
         assert!(joined.contains("-spf"), "{joined}");
         // store_paths 时源路径保持绝对
         assert!(args.contains(&"/t/src/a.txt".to_string()), "{joined}");
+    }
+
+    /// 行为级回归：必须真的能更新档内已改文件（不只是开关合法）。
+    /// 机器上没有 7z 时跳过。
+    #[test]
+    fn update_mode_really_updates() {
+        let Some(seven) = SevenZip::locate() else {
+            eprintln!("skip: no 7z");
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("lnzip-upd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("want")).unwrap();
+        std::fs::write(dir.join("want/a.txt"), "AAA\n").unwrap();
+        let archive = dir.join("u.7z");
+        let cancel = Arc::new(AtomicBool::new(false));
+
+        let mut opts = AddOptions::default();
+        opts.work_dir = Some(dir.clone());
+        seven
+            .add(&archive, &[dir.join("want")], &opts, &cancel, |_| {})
+            .unwrap();
+
+        // 同尺寸改内容 + 新增文件
+        std::fs::write(dir.join("want/a.txt"), "BBB\n").unwrap();
+        std::fs::write(dir.join("want/c.txt"), "NEW\n").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        opts.update = 1;
+        let code = seven
+            .add(&archive, &[dir.join("want")], &opts, &cancel, |_| {})
+            .unwrap();
+        assert_eq!(code, 0);
+
+        let listing = seven.list(&archive, None).unwrap();
+        let names: Vec<&str> = listing.entries.iter().map(|e| e.name.as_str()).collect();
+        assert!(names.iter().any(|n| n.ends_with("c.txt")), "新文件应入档: {names:?}");
+
+        // 解出来验证内容确实被更新
+        let out = dir.join("out");
+        // flat=true 走 `e` 命令，直接落到 out/a.txt
+        let eopts = ExtractOptions { overwrite: Overwrite::Overwrite, flat: true, ..Default::default() };
+        let code = seven
+            .extract(&archive, &out, &["want/a.txt".to_string()], &eopts, &cancel, |_| {})
+            .unwrap();
+        assert_eq!(code, 0);
+        let text = std::fs::read_to_string(out.join("a.txt")).unwrap_or_default();
+        assert_eq!(text.trim(), "BBB", "「添加并更新」必须更新已改文件内容");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
