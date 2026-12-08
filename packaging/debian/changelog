@@ -1,3 +1,14 @@
+lnzip (1.4.0-1) unstable; urgency=medium
+
+  * 进度框/模态对话框开着时也能拖动窗口：原来遮挡层整窗铺满（连标题栏一起挡），
+    所以一出现进度框窗口就动不了；现在遮挡层只到标题栏以下。
+  * 不再"狼来了"：7z 返回非致命告警（残留目录导致的 sub-items errors）时，
+    先核对目标里这次要求的条目是否都已存在且大小一致，全齐就当成功，不弹错误框。
+  * 构建：debug 构建不再产调试符号（`[profile.dev] debug = false`），
+    工作目录 target/ 从 16G 降到 800M 级别；`cargo clean` 后重编约 34 秒。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Tue, 09 Dec 2026 04:10:00 +0800
+
 lnzip (1.3.9-1) unstable; urgency=medium
 
   * 移除关于对话框里的临时调试输出（1.3.8 的 changelog 已提到，这里补上实际改动）。

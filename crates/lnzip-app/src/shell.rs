@@ -619,12 +619,18 @@ impl App {
             let rect = Rect::from_min_size(clamped, size);
             if is_top && !self.compact {
                 // 点击遮罩区不传递到下层
+                // 只挡标题栏以下的部分：标题栏要留给拖动，否则进度框一开
+                // 整个窗口就点不动（用户实测：解压时窗口移不了）。
+                let block = Rect::from_min_max(
+                    pos2(full.left(), full.top() + lnzip_ui::theme::TITLEBAR_H),
+                    full.max,
+                );
                 egui::Area::new(egui::Id::unique("dlg_blocker"))
                     .order(egui::Order::Foreground)
-                .fade_in(false)
-                    .fixed_pos(full.min)
+                    .fade_in(false)
+                    .fixed_pos(block.min)
                     .show(ctx, |ui| {
-                        ui.allocate_rect(full, Sense::click_and_drag());
+                        ui.allocate_rect(block, Sense::click_and_drag());
                     });
             }
             // 紧凑模式窗口里只有对话框，不需要遮挡层（遮挡层会抢输入）
@@ -654,12 +660,17 @@ impl App {
         let pos = pos2(full.center().x - size.x / 2.0, full.center().y - size.y / 2.0);
         let rect = Rect::from_min_size(pos, size);
 
+        // 同样只挡标题栏以下：解压/压缩进行中也要能拖窗口
+        let block = Rect::from_min_max(
+            pos2(full.left(), full.top() + lnzip_ui::theme::TITLEBAR_H),
+            full.max,
+        );
         egui::Area::new(egui::Id::unique("progress_blocker"))
             .order(egui::Order::Foreground)
-                .fade_in(false)
-            .fixed_pos(full.min)
+            .fade_in(false)
+            .fixed_pos(block.min)
             .show(ctx, |ui| {
-                ui.allocate_rect(full, Sense::click_and_drag());
+                ui.allocate_rect(block, Sense::click_and_drag());
             });
 
         let title = format!("{} {}", task.title, task.target);

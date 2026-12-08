@@ -314,6 +314,35 @@ impl App {
         self.spawn_extract_with(archive, dest, names, opts, open_after, tool);
     }
 
+    /// 解压结果核对：这次要求的条目在目标里是否都已存在且大小一致。
+    /// 用来区分「7z 报错但实际解完了」与「真的失败」。
+    fn all_extracted_ok(&self) -> bool {
+        let Some(pe) = self.pending_extract.as_ref() else {
+            return false;
+        };
+        let Some(ar) = self.archive.as_ref() else {
+            return false;
+        };
+        let want: Vec<&lnzip_core::model::Entry> = if pe.names.is_empty() {
+            ar.entries.iter().filter(|e| !e.is_dir).collect()
+        } else {
+            ar.entries
+                .iter()
+                .filter(|e| !e.is_dir && pe.names.iter().any(|n| n == &e.name))
+                .collect()
+        };
+        if want.is_empty() {
+            return false;
+        }
+        want.iter().all(|e| {
+            let p = pe.dest.join(e.name.trim_start_matches('/'));
+            match std::fs::metadata(&p) {
+                Ok(md) => md.is_file() && (e.size == 0 || md.len() == e.size),
+                Err(_) => false,
+            }
+        })
+    }
+
     /// 档案条目是否全在一个顶层目录下，且该目录名 == 目标目录名 → 上移一层
     fn dedup_nesting(&self, dest: PathBuf, names: Vec<String>) -> (PathBuf, Vec<String>) {
         let Some(ar) = self.archive.as_ref() else {
@@ -910,6 +939,10 @@ impl App {
                     && self.try_zip_fix(kind, archive_path.clone(), &log)
                 {
                     // 已派发修复任务，等它的结果
+                } else if self.all_extracted_ok() {
+                    // 7z 有时会在残留目录上打非致命告警（exit 2），但目标文件其实都完整。
+                    // 这时不该弹错误框——先核对目标，全齐了就当成功。
+                    self.msg = "解压完成".to_string();
                 } else if log.contains("Is a directory")
                     || log.contains("already exists")
                     || log.contains("Cannot create")
