@@ -89,7 +89,14 @@ if [ "$MODE" = "auto" ]; then
     1. ssh-keygen -t ed25519 -C "you@example.com"     # 若还没有密钥
     2. 把 ~/.ssh/id_ed25519.pub 的内容贴到：
        GitCode → 设置 → SSH 公钥
-    3. 重跑本脚本
+    3. 密钥文件名不是默认那三个（id_rsa/id_ed25519/id_ecdsa）时，
+       必须在 ~/.ssh/config 里显式指定，否则 ssh 根本不会拿它去试：
+         Host gitcode.com
+             HostName gitcode.com
+             User git
+             IdentityFile ~/.ssh/<你的密钥>
+             IdentitiesOnly yes
+    4. 重跑本脚本
 
   方式 B（令牌）
     1. GitCode → 设置 → 访问令牌 → 新建（勾选仓库读写）

@@ -217,7 +217,7 @@ scripts/sync-gitcode.sh               # 镜像推送（branches + tags，与本�
 
 | 方式 | 配置 |
 |---|---|
-| SSH（推荐） | `~/.ssh/id_ed25519.pub` 贴到 GitCode → 设置 → SSH 公钥 |
+| SSH（推荐） | `~/.ssh/id_ed25519.pub` 贴到 GitCode → 设置 → SSH 公钥；密钥文件名非默认时需在 `~/.ssh/config` 里 `IdentityFile` 指路 |
 | 令牌 | `export GITCODE_USER=<用户名> GITCODE_TOKEN=<访问令牌>` |
 
 脚本用 `git push --mirror`，远程多出来的分支/tag 会被删除（镜像语义）；
