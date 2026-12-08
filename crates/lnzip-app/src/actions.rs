@@ -995,24 +995,38 @@ impl App {
                     || log.contains("Cannot delete output folder")
                     || log.contains("Directory not empty")
                 {
-                    // 不再自动"整包重解"：那会在条目多、个别条目写不出时反复重跑
-                    // 整个档案（用户实测过"循环 4 圈"）。这里只报告事实。
-                    self.msg = "部分条目未能解出".to_string();
+                    // 报错要说人话：先分类，再按类型给不同提示。
+                    // （曾经把所有失败混成"路径/嵌套"问题，被用户吐槽。）
+                    let (kind, names) = lnzip_core::rarfallback::classify_failure(&log);
                     let dest = self
                         .pending_extract
                         .as_ref()
                         .map(|pe| pe.dest.display().to_string())
                         .unwrap_or_default();
-                    self.message(
-                        "Lnzip",
-                        &format!(
-                            "有些条目没能写出（磁盘上已有同名目录/文件，或文件名不合法）：\n{}\n\n\
-                             目标目录：{dest}\n\n\
-                             其余条目已正常解出。要处理这类冲突，可在解压对话框把\
-                             「覆盖方式」改成「自动重命名文件」后重解。",
+                    let n = names.len();
+                    let body = match kind {
+                        lnzip_core::rarfallback::FailureKind::Encoding => format!(
+                            "有 {n} 个条目的**文件名编码**不受支持（多为日文等非 UTF-8 名字）：\n{}\n\n\
+                             程序已改用 UTF-8 区域设置解压；若仍有漏解，说明档案里这些名字\
+                             本身编码不合法，可用「覆盖方式 → 自动重命名文件」重试。",
+                            names.iter().take(4).cloned().collect::<Vec<_>>().join("\n")
+                        ),
+                        lnzip_core::rarfallback::FailureKind::NameConflict => format!(
+                            "有 {n} 个条目与目标里已有条目**同名冲突**（同名是目录/文件）：\n{}\n\n\
+                             目标目录：{dest}\n可把「覆盖方式」改成「自动重命名文件」后重解。",
+                            names.iter().take(4).cloned().collect::<Vec<_>>().join("\n")
+                        ),
+                        _ => format!(
+                            "有 {n} 个条目未能写出：\n{}\n\n目标目录：{dest}",
                             log.lines().take(4).collect::<Vec<_>>().join("\n")
                         ),
-                    );
+                    };
+                    self.msg = match kind {
+                        lnzip_core::rarfallback::FailureKind::Encoding => "部分文件名编码不支持".to_string(),
+                        lnzip_core::rarfallback::FailureKind::NameConflict => "部分条目同名冲突".to_string(),
+                        _ => "部分条目未能解出".to_string(),
+                    };
+                    self.message("Lnzip", &body);
                 } else {
                     self.msg = "操作失败".to_string();
                     self.message("Lnzip", &format!("7z 返回错误：\n{log}"));

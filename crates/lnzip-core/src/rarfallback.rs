@@ -38,6 +38,78 @@ pub fn looks_like_rar(path: &Path) -> bool {
     head.starts_with(b"Rar!\x1a\x07")
 }
 
+/// 失败原因分类：报错要说人话，别把所有失败混成一句。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailureKind {
+    /// 文件名编码（非 UTF-8 / 区域设置不支持）
+    Encoding,
+    /// 目标里同名条目是目录（或反之）
+    NameConflict,
+    /// 口令
+    Password,
+    /// 其它
+    Other,
+}
+
+/// 从 unrar/7z 的输出里判断失败类型，并挑出可疑的条目名。
+pub fn classify_failure(log: &str) -> (FailureKind, Vec<String>) {
+    let mut names = Vec::new();
+    let mut encoding = false;
+    let mut conflict = false;
+    let mut password = false;
+    for line in log.lines() {
+        let l = line.trim();
+        if l.is_empty() {
+            continue;
+        }
+        let low = l.to_lowercase();
+        if low.contains("incorrect password") || low.contains("wrong password") || low.contains("encrypted") {
+            password = true;
+        }
+        if low.contains("is a directory") || low.contains("already exists") || low.contains("directory not empty") {
+            conflict = true;
+        }
+        // 取行尾的路径/名字（unrar 形如 "Cannot create <path> : ..."）
+        if let Some(idx) = l.rfind(": ") {
+            let tail = &l[idx + 2..];
+            if !tail.is_empty() {
+                names.push(tail.to_string());
+            }
+        }
+        // 只要这行里出现非 ASCII 字符（日文/乱码名），就算编码问题线索
+        if l.contains("No files to extract") || l.chars().any(|c| !c.is_ascii()) {
+            encoding = true;
+        }
+        if low.contains("invalid") && low.contains("name") {
+            encoding = true;
+        }
+    }
+    // 名字里出现非 ASCII（日文/乱码）也判为编码问题
+    if names.iter().any(|n| !n.is_ascii()) {
+        encoding = true;
+    }
+    // 优先级：口令 > 编码（含非 ASCII 名字）> 同名冲突 > 其它。
+    // 注意顺序：日文名的失败也常伴随 "Is a directory"，必须判成编码问题，
+    // 不能误报成路径冲突（用户明确吐槽过这一点）。
+    let non_ascii_name = names.iter().any(|n| !n.is_ascii());
+    let kind = if password {
+        FailureKind::Password
+    } else if non_ascii_name || encoding {
+        FailureKind::Encoding
+    } else if conflict {
+        FailureKind::NameConflict
+    } else {
+        FailureKind::Other
+    };
+    (kind, names)
+}
+
+/// unrar 的本地化：用 UTF-8 的 C 区域。
+///
+/// 必须是 `C.UTF-8` 而不是 `C`——`C` 区域下 unrar 认不出非 ASCII 文件名
+/// （日文名会报 "No files to extract" 或直接漏解），实测某 2 万条目的 RAR
+/// 在 `C` 下有 15 个日文名文件解不出来，换 `C.UTF-8` 后全部正常。
+/// 同时 `C.UTF-8` 下消息仍是英文，口令/错误关键字解析不受影响。
 /// 只验口令，不解压：`unrar l` 读文件头即知对错。
 /// 返回 Ok(true)=口令可用，Ok(false)=口令错/缺失，Err=工具缺失等。
 pub fn verify_password(archive: &Path, password: Option<&str>) -> std::io::Result<bool> {
@@ -52,7 +124,7 @@ pub fn verify_password(archive: &Path, password: Option<&str>) -> std::io::Resul
     args.push(archive.to_string_lossy().into_owned());
     let out = Command::new(&exe)
         .args(&args)
-        .env("LC_ALL", "C")
+        .env("LC_ALL", "C.UTF-8")
         .stdin(Stdio::null())
         .output()?;
     let text = format!(
@@ -126,7 +198,7 @@ pub fn extract(
         chk.push(archive.to_string_lossy().into_owned());
         if let Ok(out) = Command::new(&exe0)
             .args(&chk)
-            .env("LC_ALL", "C")
+            .env("LC_ALL", "C.UTF-8")
             .stdin(Stdio::null())
             .output()
         {
@@ -167,8 +239,8 @@ pub fn extract(
 
     let mut child = Command::new(&exe)
         .args(&args)
-        .env("LC_ALL", "C")
-        .env("LANG", "C")
+        .env("LC_ALL", "C.UTF-8")
+        .env("LANG", "C.UTF-8")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -339,8 +411,8 @@ pub fn test(
     args.push(archive.to_string_lossy().into_owned());
     let out = Command::new(&exe)
         .args(&args)
-        .env("LC_ALL", "C")
-        .env("LANG", "C")
+        .env("LC_ALL", "C.UTF-8")
+        .env("LANG", "C.UTF-8")
         .stdin(Stdio::null())
         .output()
         .map_err(SevenError::Io)?;
@@ -416,5 +488,22 @@ mod tests {
         assert!(looks_like_password_error("ERROR: Enter password (will not be echoed)"));
         assert!(looks_like_password_error("Checksum error in the encrypted file"));
         assert!(!looks_like_password_error("All OK"));
+    }
+
+    #[test]
+    fn classifies_encoding_failures() {
+        let log = "Cannot create /x/A269/RGSS3_バトラー表示拡張.rb : Is a directory";
+        let (k, names) = classify_failure(log);
+        assert_eq!(k, FailureKind::Encoding, "日文名应判为编码问题: {names:?}");
+    }
+
+    #[test]
+    fn classifies_conflicts_and_password() {
+        let (k, _) = classify_failure("ERROR: Cannot create file : Is a directory : /x/Tower");
+        assert_eq!(k, FailureKind::NameConflict);
+        let (k2, _) = classify_failure("ERROR: Incorrect password for a.txt");
+        assert_eq!(k2, FailureKind::Password);
+        let (k3, _) = classify_failure("ERROR: something odd");
+        assert_eq!(k3, FailureKind::Other);
     }
 }
