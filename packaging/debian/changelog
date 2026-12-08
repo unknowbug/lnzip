@@ -1,3 +1,11 @@
+lnzip (1.2.1-1) unstable; urgency=medium
+
+  * 修复轻量解压面板把后续对话框挤变形的问题：小窗现在跟随当前对话框尺寸
+    自动伸缩（解压面板 460×410、口令框 420×262、密码管理器 562×394），
+    关闭后自动缩回，不再裁剪对话框。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Mon, 08 Dec 2026 21:20:00 +0800
+
 lnzip (1.2.0-1) unstable; urgency=medium
 
   * 右键解压改为只弹一个小面板（468×430）：--extract 只显示「解压路径和选项」，

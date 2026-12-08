@@ -28,6 +28,25 @@ impl eframe::App for App {
             .rect_filled(full, egui::CornerRadius::ZERO, FACE);
 
         if self.compact {
+            // 轻量模式：窗口跟着当前对话框走，绝不裁剪对话框
+            // （曾经把小面板锁死在 468×430，打开 524 宽的密码管理器就被切掉两边）
+            let n = self.dialogs.len().max(1) as f32;
+            let off = (n - 1.0) * 18.0;
+            let want = if let Some(top) = self.dialogs.last() {
+                let s = top.size();
+                vec2(
+                    (s.x + 20.0 + off).max(360.0),
+                    (s.y + TITLEBAR_H + 16.0 + off).max(200.0),
+                )
+            } else if self.task.is_some() {
+                vec2(460.0, TITLEBAR_H + 200.0)
+            } else {
+                vec2(468.0, 430.0)
+            };
+            if (full.width() - want.x).abs() > 2.0 || (full.height() - want.y).abs() > 2.0 {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(want));
+            }
+
             // 轻量模式：只显示一条标题与对话框本体（右键「解压」时不该弹整个主界面）
             let cap = Rect::from_min_size(full.min, vec2(full.width(), TITLEBAR_H));
             // 标题只写程序名：对话框自己已经有标题条，不重复
