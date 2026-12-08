@@ -182,7 +182,13 @@ pub fn draw_enter(app: &mut App, ctx: &egui::Context, d: &mut EnterPassword, rec
             Some(Retry::Test(p)) => app.spawn_test(p, Some(pw)),
             Some(Retry::Extract { archive, dest, names, mut opts }) => {
                 opts.password = Some(pw);
-                app.spawn_extract(archive, dest, names, opts, true);
+                // 保留原先的「解压后打开目标文件夹」选择，不要硬编码 true
+                let open_after = app
+                    .pending_extract
+                    .as_ref()
+                    .map(|pe| pe.open_after)
+                    .unwrap_or(opts.open_after);
+                app.spawn_extract(archive, dest, names, opts, open_after);
             }
             None => {}
         }

@@ -20,7 +20,7 @@ pub const VOLUMES: [(&str, Option<&str>); 5] = [
     ("700 MB", Some("700m")),
     ("4480 MB", Some("4480m")),
 ];
-pub const UPDATES: [&str; 4] = ["添加并替换文件", "添加并更新文件", "刷新现有文件", "同步档案内容"];
+pub const UPDATES: [&str; 2] = lnzip_core::seven::UPDATE_LABELS;
 pub const METHODS: [&str; 4] = ["LZMA2", "LZMA", "PPMd", "Deflate"];
 pub const DICTS: [&str; 5] = ["64 KB", "1 MB", "16 MB", "64 MB", "256 MB"];
 

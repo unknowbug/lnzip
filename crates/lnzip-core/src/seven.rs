@@ -402,7 +402,12 @@ pub fn add_args(archive: &Path, sources: &[PathBuf], opts: &AddOptions) -> (Vec<
             args.push(format!("-x!{m}"));
         }
     }
-    args.push(if opts.recurse { "-r".into() } else { "-r0".into() });
+    // 绝不加 `-r`：裸名 + `-r` 会被 7z 当成递归通配，把其它目录下同名子目录一起压进来
+    // （实测：源 `want` + `-r` → 连 `sub1/want`、`sub2/deep/want` 都进了档案）。
+    // 默认行为已经是「进入被点名的目录并递归」，因此只有「包含子文件夹」关闭时才加 `-r0`。
+    if !opts.recurse {
+        args.push("-r0".into());
+    }
     args.push("--".into());
     args.push(path_arg(archive));
 
@@ -423,15 +428,15 @@ pub fn add_args(archive: &Path, sources: &[PathBuf], opts: &AddOptions) -> (Vec<
 }
 
 /// 「更新方式」对应的 7z 更新开关
-/// 索引与 WinRAR「更新方式」四档对应：添加并替换 / 添加并更新 / 刷新现有 / 同步。
-/// 取值必须落在合法位集合内（p,q∈{0,1,3}、r∈{0,2,3}、x,y,z∈{0..3}），
-/// 否则 7z 直接 `incorrect update switch`（exit 7）。
-pub const UPDATE_SWITCHES: [&str; 4] = [
-    "",
-    "-up0q3r2x1y2z1",
-    "-up3q3r2x1y1z1",
-    "-up0q0r2x2y2z2",
-];
+/// 更新方式：只保留 7z 上语义可验证的两档。
+///
+/// 实测结论（`/tmp/rf` 受控实验）：WinRAR 的「刷新现有文件」「同步档案内容」无法用 7z 的
+/// `-u…` 忠实实现——把目录作为实参时，`-uq0` 之类的状态位并不能阻止新增文件被加入。
+/// 与其留一个"标签对、行为错"的选项，这里只暴露真正成立的两档。
+pub const UPDATE_SWITCHES: [&str; 2] = ["", "-up1q1r2x1y1z1"];
+
+/// 更新方式下拉的文案（与 `UPDATE_SWITCHES` 一一对应）
+pub const UPDATE_LABELS: [&str; 2] = ["添加并替换文件", "添加并更新文件"];
 
 /// `LNZIP_DEBUG=1` 时把每次 7z 调用的 argv 与工作目录打到 stderr（动作审计用）。
 fn log_argv(exe: &Path, args: &[String], work_dir: Option<&Path>) {
@@ -844,6 +849,20 @@ mod tests {
         assert_eq!(method_switch("PPMd", "16m").unwrap(), "-m0=PPMd");
         assert_eq!(method_switch("Deflate", "64m").unwrap(), "-m0=Deflate");
         assert!(method_switch("Bogus", "1m").is_none());
+    }
+
+    #[test]
+    fn argv_no_bare_r_switch() {
+        // 裸名 + `-r` 会跨目录误收同名子目录；recurse=true 时不加任何 -r
+        let opts = AddOptions::default();
+        let (args, _) = add_args(Path::new("/t/a.7z"), &[PathBuf::from("/t/want")], &opts);
+        assert!(!args.iter().any(|a| a == "-r"), "不该出现 -r: {args:?}");
+        assert!(!args.iter().any(|a| a == "-r0"), "默认不该出现 -r0: {args:?}");
+
+        let mut opts2 = AddOptions::default();
+        opts2.recurse = false;
+        let (args2, _) = add_args(Path::new("/t/a.7z"), &[PathBuf::from("/t/want")], &opts2);
+        assert!(args2.iter().any(|a| a == "-r0"), "关闭递归时应加 -r0: {args2:?}");
     }
 
     #[test]
