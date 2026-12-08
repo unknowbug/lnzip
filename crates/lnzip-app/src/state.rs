@@ -548,6 +548,8 @@ pub struct App {
     pub maximized: bool,
     /// 启动时要设置一次窗口位置（首帧发送 OuterPosition 后清空）
     pub pending_pos: std::cell::Cell<Option<(f32, f32)>>,
+    /// 「7z 不支持该方法 → 换 unrar」这类自动重试的次数上限（防打转）
+    pub unsupported_retries: u32,
     /// 防重复解压的死循环闸门：(档案, 目标, 次数, 首次时刻)
     pub extract_guard: Option<(PathBuf, PathBuf, u32, std::time::Instant)>,
     /// 上次落盘窗口位置的时刻（节流用）
@@ -603,6 +605,7 @@ impl App {
             pending_pos: std::cell::Cell::new(None),
             pos_saved_at: std::cell::Cell::new(std::time::Instant::now()),
             extract_guard: None,
+            unsupported_retries: 0,
             caption_font,
         };
         app.reload();

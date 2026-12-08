@@ -959,6 +959,7 @@ impl App {
                 {
                     // 已派发修复任务，等它的结果
                 } else if self.all_extracted_ok() {
+                    self.unsupported_retries = 0;
                     // 7z 有时会在残留目录上打非致命告警（exit 2），但目标文件其实都完整。
                     // 这时不该弹错误框——先核对目标，全齐了就当成功。
                     self.msg = "解压完成".to_string();
@@ -1136,6 +1137,22 @@ impl App {
         };
         // 只有「这一次用的还是 7z」才允许换后端——否则会一次次往同一个目标目录重解，
         // 第二次起就会撞上自己上一次建出来的目录（Cannot create …: Is a directory）。
+        // 自动换后端最多两次：再多就是打转了（用户实测过"无限重解"）
+        self.unsupported_retries += 1;
+        if self.unsupported_retries > 2 {
+            self.unsupported_retries = 0;
+            self.msg = "已停止自动重试".to_string();
+            self.message(
+                "Lnzip",
+                &format!(
+                    "这个档案 7-Zip 解不出其中的条目，自动换后端也失败（已重试 2 次，停止）。\n\n{}\\\n\\\n\
+                     若它是 RAR，试试手工：\n    unrar x \"{}\" <目标目录>",
+                    log.lines().take(3).collect::<Vec<_>>().join("\n"),
+                    ar.display()
+                ),
+            );
+            return;
+        }
         let already_fallback = self
             .task
             .as_ref()
