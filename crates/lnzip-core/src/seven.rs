@@ -720,14 +720,22 @@ fn emit_token<F: FnMut(Event)>(bytes: &[u8], cb: &mut F) {
         cb(Event::Item(rest.trim().to_string()));
         return;
     }
-    if t.contains("Everything is Ok")
-        || t.contains("Extracting archive")
-        || t.contains("Creating archive")
-        || t.contains("Scanning")
-        || t.contains("Testing archive")
-        || t.contains("ERROR")
-        || t.contains("WARNING")
-    {
+    // 口令类错误（"Cannot open encrypted archive. Wrong password?"）会被 `\b` 切成
+    // 单独一行、且**落在 stdout**，不带 ERROR 前缀——必须一并收进日志，否则上层
+    // 无法把它识别成"需要口令"（实测踩到：解压加密档案只弹一句 ERROR）。
+    let low = t.to_lowercase();
+    let interesting = low.contains("everything is ok")
+        || low.contains("extracting archive")
+        || low.contains("creating archive")
+        || low.contains("scanning")
+        || low.contains("testing archive")
+        || low.contains("error")
+        || low.contains("warning")
+        || low.contains("password")
+        || low.contains("encrypted")
+        || low.contains("can't open")
+        || low.contains("cannot open");
+    if interesting {
         cb(Event::Log(t.to_string()));
     }
 }
@@ -965,5 +973,25 @@ mod tests {
         let text = std::fs::read_to_string(out.join("a.txt")).unwrap_or_default();
         assert_eq!(text.trim(), "BBB", "「添加并更新」必须更新已改文件内容");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn password_line_is_logged() {
+        // 真实输出形态：`\b` 分隔，"ERROR: <档案>" 与 "Cannot open encrypted archive. Wrong password?"
+        let mut buf = b"  0M Scan /tmp/a.7z\x08\x08ERROR: /tmp/a.7z\r\nCannot open encrypted archive. Wrong password?\n".to_vec();
+        let mut logs: Vec<String> = Vec::new();
+        drain_tokens(&mut buf, true, &mut |e| {
+            if let Event::Log(l) = e {
+                logs.push(l);
+            }
+        });
+        let joined = logs.join(" | ").to_lowercase();
+        assert!(joined.contains("wrong password"), "日志里必须有口令行: {logs:?}");
+        assert!(looks_like_password(&joined));
+    }
+
+    /// 与 app 层同口径的判定（这里只做字符串级校验）
+    fn looks_like_password(s: &str) -> bool {
+        s.contains("wrong password") || s.contains("cannot open encrypted archive")
     }
 }

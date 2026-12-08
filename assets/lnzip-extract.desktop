@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Lnzip 解压
+Name[en]=Lnzip Extract
+Comment=用 Lnzip 解压档案（WinRAR 风格界面，7z 内核）
+Exec=lnzip --extract %f
+Icon=application-x-archive
+Terminal=false
+NoDisplay=false
+Categories=Utility;Archiving;
+MimeType=application/x-7z-compressed;application/zip;application/x-rar;application/vnd.rar;application/x-tar;application/gzip;application/x-xz;application/x-bzip2;application/x-compressed-tar;

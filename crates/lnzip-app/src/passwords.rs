@@ -54,12 +54,14 @@ pub struct PasswordStore {
     pub entries: Vec<PwEntry>,
     /// 本次会话的默认密码（不落盘）
     pub session: Option<String>,
+    /// 本次会话用过的口令（最近在前，供输入框下拉，不落盘）
+    pub recent: Vec<String>,
     pub path: PathBuf,
 }
 
 impl PasswordStore {
     pub fn load(path: &Path) -> Self {
-        let mut s = Self { entries: Vec::new(), session: None, path: path.to_path_buf() };
+        let mut s = Self { entries: Vec::new(), session: None, recent: Vec::new(), path: path.to_path_buf() };
         let Ok(text) = std::fs::read_to_string(path) else { return s };
         let mut in_pw = false;
         for line in text.lines() {
@@ -191,6 +193,19 @@ impl PasswordStore {
         }
     }
 
+    /// 记一次「用过的口令」：进入会话历史（下拉框里可再选），并置为当前口令。
+    pub fn remember(&mut self, pw: &str) {
+        if pw.is_empty() {
+            return;
+        }
+        self.recent.retain(|p| p != pw);
+        self.recent.insert(0, pw.to_string());
+        if self.recent.len() > 12 {
+            self.recent.truncate(12);
+        }
+        self.session = Some(pw.to_string());
+    }
+
     /// 掩码显示
     pub fn mask(pw: &str) -> String {
         "●".repeat(pw.chars().count().min(24))
@@ -302,6 +317,23 @@ mod tests {
         assert_eq!(c, vec!["".to_string(), "sess".to_string(), "p1".to_string(), "p2".to_string()]);
         let c2 = st.candidates(Path::new("/tmp/a.7z"), false);
         assert_eq!(c2, vec!["".to_string(), "sess".to_string(), "p1".to_string()]);
+    }
+
+    #[test]
+    fn remember_keeps_order_and_cap() {
+        let mut st = PasswordStore::default();
+        st.remember("a");
+        st.remember("b");
+        st.remember("a"); // 复用应提到最前，不重复
+        assert_eq!(st.recent, vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(st.session.as_deref(), Some("a"));
+        for i in 0..20 {
+            st.remember(&format!("p{i}"));
+        }
+        assert_eq!(st.recent.len(), 12, "会话历史上限 12 条");
+        assert_eq!(st.recent[0], "p19");
+        st.remember(""); // 空口令不入历史
+        assert_eq!(st.recent[0], "p19");
     }
 
     #[test]

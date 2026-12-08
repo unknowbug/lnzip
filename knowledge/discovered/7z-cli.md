@@ -114,6 +114,19 @@ cd /tmp/rt && 7z a -r -- out.7z want   → 额外收入 sub1/want/、sub2/deep/w
 **「不保留文件夹结构」不是开关而是命令**：`x -e` → exit 7 `Unknown switch: -e`；
 正确写法是 `7z e`（`e` 命令只解文件、扁平化）。
 
+## 6.6 口令错误在 stdout，且被 `\b` 切成两行
+
+```
+7z x -o/tmp/o3 -y -p -bsp1 -bb1 -bso0 -bse1 -aoa -- secret.7z
+stdout: "…\bERROR: /tmp/rar/secret.7z\r\nCannot open encrypted archive. Wrong password?\n…"
+stderr: (空)
+```
+- 即使加了 `-bse1`，口令错误仍在 **stdout**；
+- 而且 `ERROR:` 与 `Cannot open encrypted archive…` 是**两个 token**，
+  只按 `ERROR` 关键字过滤日志会丢掉后半句 → 上层判定不出"需要口令"。
+- 修法：token 里出现 `password` / `encrypted` / `can't open` / `cannot open` 也要收进日志。
+- 另注：`x` 的退出码是 2（不是 Err），所以"是不是口令问题"只能靠日志文本判定。
+
 ## 7. 退出码
 
 | 码 | 含义 | Lnzip 处理 |

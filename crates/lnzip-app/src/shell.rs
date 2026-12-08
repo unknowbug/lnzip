@@ -33,6 +33,10 @@ impl eframe::App for App {
             self.on_act(a);
         }
 
+        if let Some(text) = self.clipboard.take() {
+            ctx.copy_text(text);
+        }
+        self.draw_ctx_menu(&ctx);
         self.draw_menu_popup(&ctx);
         self.draw_path_popup(&ctx);
         self.draw_dialogs(&ctx);
@@ -111,6 +115,12 @@ impl App {
         if out.selection_changed {
             self.msg.clear();
         }
+        if out.context.is_some() {
+            // 右键：记住屏幕坐标，弹出上下文菜单（WinRAR 的右键菜单）
+            if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
+                self.ctx_menu = Some((pos, out.context.unwrap_or(0)));
+            }
+        }
         // 双击空白 / 右键空白
         if out.clicked && out.context.is_none() {
             // 无操作，保留 WinRAR 的「点空白取消选择」行为
@@ -151,6 +161,14 @@ impl App {
         let in_arc = self.archive.is_some();
         let has_rows = !self.rows.is_empty();
         let sfx_ok = self.seven.as_ref().and_then(|s| s.sfx_module()).is_some();
+        // 「测试」对任何档案都可用：档案已打开，或选中了压缩文件（7z t 直接可跑）
+        let can_test = in_arc
+            || self
+                .list
+                .sel
+                .iter()
+                .filter_map(|&i| self.rows.get(i))
+                .any(|r| !r.is_dir && lnzip_ui::icons::looks_like_archive(&r.name));
         let mut b: Vec<ToolButton> = Vec::new();
         let mut a: Vec<Act> = Vec::new();
 
@@ -158,7 +176,7 @@ impl App {
         a.push(Act::TbAdd);
         b.push(ToolButton::new(ToolIcon::ExtractTo, "解压到"));
         a.push(Act::TbExtract);
-        b.push(if in_arc {
+        b.push(if can_test {
             ToolButton::new(ToolIcon::Test, "测试")
         } else {
             ToolButton::new(ToolIcon::Test, "测试").off()
@@ -171,21 +189,10 @@ impl App {
 
         b.push(ToolButton::new(ToolIcon::Find, "查找").sep());
         a.push(Act::TbFind);
-        b.push(ToolButton::new(ToolIcon::Wizard, "向导"));
-        a.push(Act::TbWizard);
-
         b.push(ToolButton::new(ToolIcon::Info, "信息").sep());
         a.push(Act::TbInfo);
-        b.push(ToolButton::new(ToolIcon::Repair, "修复").off());
-        a.push(Act::TbRepair);
         b.push(ToolButton::new(ToolIcon::Estimate, "估计"));
         a.push(Act::TbEstimate);
-        b.push(ToolButton::new(ToolIcon::VirusScan, "扫描病毒").off());
-        a.push(Act::TbVirus);
-        b.push(ToolButton::new(ToolIcon::Comment, "注释").off());
-        a.push(Act::TbComment);
-        b.push(ToolButton::new(ToolIcon::Protect, "保护").off());
-        a.push(Act::TbProtect);
         b.push(if sfx_ok && has_rows {
             ToolButton::new(ToolIcon::Sfx, "SFX")
         } else {
@@ -347,6 +354,92 @@ impl App {
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.menu_open = None;
             self.submenu = None;
+        }
+    }
+
+    /// 右键上下文菜单（列表）
+    fn draw_ctx_menu(&mut self, ctx: &egui::Context) {
+        let Some((pos, _row)) = self.ctx_menu else { return };
+        let in_arc = self.archive.is_some();
+        let has_sel = !self.list.sel.is_empty();
+        let rows = self.selected_rows();
+        let is_archive_file = rows
+            .iter()
+            .any(|r| !r.is_dir && lnzip_ui::icons::looks_like_archive(&r.name));
+        let can_extract = in_arc || is_archive_file;
+        let can_test = in_arc || is_archive_file;
+
+        let mut items: Vec<(MenuItem, Option<Act>)> = Vec::new();
+        items.push((MenuItem::item("解压到…", "Alt+X"), Some(Act::TbExtract)));
+        let mut here = MenuItem::item("解压到当前文件夹", "");
+        if !can_extract {
+            here = here.off();
+        }
+        items.push((here, Some(Act::ExtractHere)));
+        let mut test = MenuItem::item("测试压缩文件", "Alt+T");
+        if !can_test {
+            test = test.off();
+        }
+        items.push((test, Some(Act::TbTest)));
+        items.push((MenuItem::item("查看", "Alt+V"), Some(Act::TbView)));
+        items.push((MenuItem::sep(), None));
+        items.push((MenuItem::item("添加到压缩文件…", "Alt+A"), Some(Act::TbAdd)));
+        let mut del = MenuItem::item("删除", "Del");
+        if !has_sel {
+            del = del.off();
+        }
+        items.push((del, Some(Act::TbDelete)));
+        items.push((MenuItem::sep(), None));
+        let mut cp = MenuItem::item("复制路径", "");
+        if !has_sel {
+            cp = cp.off();
+        }
+        items.push((cp, Some(Act::CopyPath)));
+        items.push((MenuItem::item("信息…", "Ctrl+I"), Some(Act::TbInfo)));
+        items.push((MenuItem::item("打开所在文件夹", ""), Some(Act::OpenInFolder)));
+
+        let labels: Vec<MenuItem> = items.iter().map(|(m, _)| m.clone()).collect();
+        let geom = w::menu_geom_ui(ctx, &labels);
+        let panel = Rect::from_min_size(pos, vec2(geom.width, geom.height));
+        let hot = ctx.input(|i| i.pointer.hover_pos()).and_then(|hp| {
+            if !panel.contains(hp) {
+                return None;
+            }
+            Some(((hp.y - panel.top() - 2.0).max(0.0) / MENU_POPUP_ITEM_H) as usize)
+        });
+        let mut picked: Option<usize> = None;
+        egui::Area::new(egui::Id::unique("ctx_menu"))
+            .order(egui::Order::Foreground)
+            .fade_in(false)
+            .fixed_pos(pos)
+            .show(ctx, |ui| {
+                ui.set_clip_rect(panel.expand(6.0));
+                ui.allocate_space(panel.size());
+                let p = ui.painter().with_clip_rect(panel.expand(6.0));
+                p.rect_filled(panel.translate(vec2(2.0, 2.0)), egui::CornerRadius::ZERO, Color32::from_black_alpha(48));
+                p.rect_filled(panel, egui::CornerRadius::ZERO, FACE);
+                p.rect_stroke(
+                    panel,
+                    egui::CornerRadius::ZERO,
+                    Stroke::new(1.0, SHADOW),
+                    StrokeKind::Inside,
+                );
+                picked = w::menu_popup_owned(ui, panel, &labels, hot);
+            });
+
+        if let Some(i) = picked {
+            self.ctx_menu = None;
+            if let Some((_, Some(act))) = items.get(i) {
+                let act = *act;
+                self.on_act(act);
+            }
+        } else if let Some(c) = w::any_click(ctx) {
+            if !panel.expand(2.0).contains(c) {
+                self.ctx_menu = None;
+            }
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.ctx_menu = None;
         }
     }
 

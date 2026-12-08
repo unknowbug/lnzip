@@ -31,6 +31,39 @@ pub struct ExtractDialog {
 }
 
 impl ExtractDialog {
+    /// 命令行 `--extract <档案>`：不经列表直接给这个档案开解压对话框
+    pub fn build_for(archive: PathBuf, base: PathBuf) -> Self {
+        let stem = archive
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "解压".into());
+        let dest = base.join(stem);
+        let mut tree: Vec<(String, PathBuf)> = Vec::new();
+        for (label, p) in [
+            ("主目录", sys::home()),
+            ("桌面", sys::home().join("桌面")),
+            ("下载", sys::home().join("下载")),
+            ("文档", sys::home().join("文档")),
+            ("当前文件夹", base.clone()),
+        ] {
+            if p.is_dir() {
+                tree.push((label.to_string(), p));
+            }
+        }
+        Self {
+            archive,
+            dest: dest.display().to_string(),
+            overwrite_idx: 0,
+            show_files: false,
+            open_after: true,
+            flat: false,
+            entries: Vec::new(),
+            tree,
+            tree_sel: None,
+            error: None,
+        }
+    }
+
     pub fn build(app: &App) -> Self {
         let (archive, entries) = match &app.archive {
             Some(a) => {

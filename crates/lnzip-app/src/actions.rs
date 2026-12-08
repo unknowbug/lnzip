@@ -571,6 +571,9 @@ impl App {
             Ok(code) if code <= 1 => match kind {
                 TaskKind::List => {
                     if let Some((path, listing, pw)) = list_result {
+                        if let Some(p) = &pw {
+                            self.pw.remember(p);
+                        }
                         if pw.is_some() {
                             self.msg = "密码正确，已解锁压缩文件".to_string();
                         }
@@ -651,34 +654,18 @@ impl App {
                 }
             },
             Ok(_code) => {
-                self.msg = "操作失败".to_string();
-                self.message("Lnzip", &format!("7z 返回错误：\n{log}"));
+                // 7z 的「口令错」是 exit 2，不是 Err：这里必须按日志识别，
+                // 否则加密档案解压失败只会弹一句无用的 ERROR（实测踩到）。
+                if looks_like_password_error(&log) {
+                    self.prompt_password(kind, archive_path.clone());
+                } else {
+                    self.msg = "操作失败".to_string();
+                    self.message("Lnzip", &format!("7z 返回错误：\n{log}"));
+                }
             }
             Err(e) => {
                 if looks_like_password_error(&e) {
-                    // 密码问题：弹出输入密码（带上重试目标）
-                    if let Some(ap) = archive_path {
-                        let retry = match kind {
-                            TaskKind::List => Some(crate::dialogs_password::Retry::List(ap.clone())),
-                            TaskKind::Test => Some(crate::dialogs_password::Retry::Test(ap.clone())),
-                            TaskKind::Extract => self.pending_extract.as_ref().map(|pe| {
-                                crate::dialogs_password::Retry::Extract {
-                                    archive: pe.archive.clone(),
-                                    dest: pe.dest.clone(),
-                                    names: pe.names.clone(),
-                                    opts: pe.opts.clone(),
-                                }
-                            }),
-                            _ => None,
-                        };
-                        let _ = candidates;
-                        self.push_dialog(Dialog::EnterPassword(Box::new(
-                            crate::dialogs_password::EnterPassword::new(ap, retry, Some("指定的密码不正确".into())),
-                        )));
-                        self.msg = "需要密码".to_string();
-                    } else {
-                        self.message("Lnzip", &e);
-                    }
+                    self.prompt_password(kind, archive_path.clone());
                 } else if e == "已取消" {
                     self.msg = "操作已取消".to_string();
                 } else {
@@ -693,6 +680,31 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// 需要口令：弹「输入密码」，并按任务类型带上重试范围
+    pub fn prompt_password(&mut self, kind: TaskKind, archive_path: Option<PathBuf>) {
+        let Some(ap) = archive_path else {
+            self.msg = "需要密码".to_string();
+            return;
+        };
+        let retry = match kind {
+            TaskKind::List => Some(crate::dialogs_password::Retry::List(ap.clone())),
+            TaskKind::Test => Some(crate::dialogs_password::Retry::Test(ap.clone())),
+            TaskKind::Extract => self.pending_extract.as_ref().map(|pe| {
+                crate::dialogs_password::Retry::Extract {
+                    archive: pe.archive.clone(),
+                    dest: pe.dest.clone(),
+                    names: pe.names.clone(),
+                    opts: pe.opts.clone(),
+                }
+            }),
+            _ => None,
+        };
+        self.push_dialog(Dialog::EnterPassword(Box::new(
+            crate::dialogs_password::EnterPassword::new(ap, retry, Some("指定的密码不正确".into())),
+        )));
+        self.msg = "需要密码".to_string();
     }
 
     pub fn push_recent(&mut self, p: PathBuf) {
@@ -815,6 +827,26 @@ impl App {
             Act::TbVirus | Act::TbComment | Act::TbProtect => {
                 self.msg = "该功能需要 Windows 组件或在 7z 中不可用".to_string();
             }
+            Act::ExtractHere => self.extract_here(),
+            Act::CopyPath => {
+                let paths: Vec<String> = self
+                    .selected_rows()
+                    .iter()
+                    .map(|r| {
+                        if self.archive.is_some() {
+                            format!("{}/{}", self.location_label(), r.name)
+                        } else {
+                            r.path.display().to_string()
+                        }
+                    })
+                    .collect();
+                if paths.is_empty() {
+                    self.msg = "没有选中对象".to_string();
+                } else {
+                    self.clipboard = Some(paths.join("\n"));
+                    self.msg = format!("已复制 {} 个路径", paths.len());
+                }
+            }
             Act::Up => self.go_up(),
             Act::OpenSelected => {
                 if let Some(i) = self.list.sel.iter().next().copied() {
@@ -842,6 +874,16 @@ impl App {
         self.push_dialog(Dialog::PasswordManager(Box::new(
             crate::dialogs_password::ManagerDialog::new(),
         )));
+    }
+
+    /// 直接对指定档案开解压对话框（右键「解压到…」/ 命令行 `--extract`）
+    pub fn open_extract_for(&mut self, archive: PathBuf) {
+        let base = archive
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| self.cwd.clone());
+        let d = crate::dialogs_extract::ExtractDialog::build_for(archive, base);
+        self.push_dialog(Dialog::Extract(Box::new(d)));
     }
 
     pub fn open_add_dialog(&mut self, wizard: bool) {
@@ -897,6 +939,42 @@ impl App {
     pub fn confirm_overwrite(&mut self) {
         if let Some((path, sources, opts, post)) = self.pending_add.take() {
             self.spawn_add_with_post(path, sources, opts, post);
+        }
+    }
+
+    /// 右键「解压到当前文件夹」
+    pub fn extract_here(&mut self) {
+        let rows = self.selected_rows();
+        if rows.is_empty() {
+            self.msg = "没有选中对象".to_string();
+            return;
+        }
+        let opts = ExtractOptions {
+            password: self.pw.session.clone(),
+            ..Default::default()
+        };
+        if let Some(ar) = &self.archive {
+            let archive = ar.path.clone();
+            let dest = self.cwd.clone();
+            let names: Vec<String> = rows.iter().map(|r| r.entry.clone()).collect();
+            self.spawn_extract(archive, dest, names, opts, false);
+            return;
+        }
+        // 文件系统：把选中的压缩文件解到当前目录
+        let mut started = 0;
+        for r in &rows {
+            if r.is_dir || !lnzip_ui::icons::looks_like_archive(&r.name) {
+                continue;
+            }
+            let archive = r.path.clone();
+            let dest = self.cwd.clone();
+            let o = ExtractOptions { password: self.pw.session.clone(), ..Default::default() };
+            self.spawn_extract(archive, dest, Vec::new(), o, false);
+            started += 1;
+            break; // 单任务：一次解一个
+        }
+        if started == 0 {
+            self.msg = "所选对象不是压缩文件".to_string();
         }
     }
 

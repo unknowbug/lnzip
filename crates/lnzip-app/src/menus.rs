@@ -63,6 +63,10 @@ pub enum Act {
     TbSfx,
     Up,
     OpenSelected,
+    /// 右键：解压到当前文件夹
+    ExtractHere,
+    /// 右键：复制完整路径
+    CopyPath,
 }
 
 pub struct MenuDef {
@@ -132,26 +136,26 @@ pub fn build(app: &App) -> Vec<MenuDef> {
     view_items.push((MenuItem::item("刷新", "F5"), Act::Refresh));
     view_items.push((MenuItem::disabled("选择列…"), Act::SelectColumns));
 
-    let mut repair = MenuItem::item("修复档案…", "Alt+R");
-    repair = repair.off(); // 7z 无修复功能，与 WinRAR 在非 RAR 场景下的表现一致
     let mut sfx = MenuItem::item("转换为自解压格式…", "");
     if !sfx_available || !has_rows {
         sfx = sfx.off();
     }
     let mut test = MenuItem::item("测试压缩文件", "Alt+T");
-    if !in_archive {
+    // 与工具栏同一判据：档案已打开，或选中了压缩文件
+    let can_test = in_archive
+        || app
+            .list
+            .sel
+            .iter()
+            .filter_map(|&i| app.rows.get(i))
+            .any(|r| !r.is_dir && lnzip_ui::icons::looks_like_archive(&r.name));
+    if !can_test {
         test = test.off();
     }
     let tool_items = vec![
-        (MenuItem::item("向导…", ""), Act::Wizard),
         (MenuItem::item("显示信息", "Ctrl+I"), Act::ShowInfo),
-        (repair, Act::Repair),
         (sfx, Act::ToSfx),
         (test, Act::TestArchive),
-        (MenuItem::sep(), Act::Refresh),
-        (MenuItem::disabled("生成报告…"), Act::Report),
-        (MenuItem::sep(), Act::Refresh),
-        (MenuItem::disabled("基准测试").with_accel("Ctrl+B"), Act::Benchmark),
     ];
 
     let fav_items = vec![

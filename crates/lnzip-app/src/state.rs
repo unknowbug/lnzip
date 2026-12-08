@@ -426,6 +426,12 @@ pub struct App {
     pub window_rect: egui::Rect,
     /// 路径下拉是否展开
     pub path_popup_open: bool,
+    /// 右键菜单（屏幕位置, 行号）
+    pub ctx_menu: Option<(egui::Pos2, usize)>,
+    /// 命令行 `--extract <档案>` 指定、待弹出解压对话框的档案
+    pub pending_extract_for: Option<PathBuf>,
+    /// 待写入剪贴板的文本（在 update 末尾 flush）
+    pub clipboard: Option<String>,
     /// 二级弹出（最近档案 / 文件列表 / 查看）
     pub submenu: Option<(usize, Vec<(lnzip_ui::widgets::MenuItem, crate::menus::Act)>)>,
     pub dialogs: Vec<Dialog>,
@@ -469,6 +475,9 @@ impl App {
             menu_model: Vec::new(),
             window_rect: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 560.0)),
             path_popup_open: false,
+            ctx_menu: None,
+            pending_extract_for: None,
+            clipboard: None,
             submenu: None,
             dialogs: Vec::new(),
             task: None,

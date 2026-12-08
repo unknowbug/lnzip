@@ -48,6 +48,15 @@ pub struct EnterPassword {
     pub save_to_manager: bool,
     pub error: Option<String>,
     pub focus_once: bool,
+    /// 口令下拉（管理器条目 + 会话最近使用）是否展开
+    pub drop_open: bool,
+}
+
+/// 下拉里的一项
+enum PwPick {
+    Stored(usize),
+    Recent(usize),
+    Manage,
 }
 
 impl EnterPassword {
@@ -60,6 +69,7 @@ impl EnterPassword {
             save_to_manager: false,
             error,
             focus_once: true,
+            drop_open: false,
         }
     }
 }
@@ -68,6 +78,10 @@ pub fn draw_enter(app: &mut App, ctx: &egui::Context, d: &mut EnterPassword, rec
     let mut close = false;
     let mut do_ok = false;
     let mut open_manager = false;
+    let mut drop_anchor = pos2(rect.left() + 54.0, rect.top() + 100.0);
+    let mut drop_width = 336.0f32;
+    // 打开下拉的那一帧不能被「点面板外关闭」判据当场关掉
+    let mut just_opened = false;
 
     crate::dialogs::ui_at(ctx, egui::Id::unique(("enterdlg", rect.left() as i32)), rect, |ui| {
         let (body, x) = crate::dialogs::frame(ui, rect, "输入密码");
@@ -95,7 +109,11 @@ pub fn draw_enter(app: &mut App, ctx: &egui::Context, d: &mut EnterPassword, rec
         let lbl_w = 44.0;
         let y = body.top() + 54.0;
         crate::dialogs::label(ui, pos2(body.left(), y), "密码:", TEXT);
-        let e1 = Rect::from_min_size(pos2(body.left() + lbl_w, y - 10.0), vec2(body.width() - lbl_w, 21.0));
+        let arrow_w = 18.0;
+        let e1_full = Rect::from_min_size(pos2(body.left() + lbl_w, y - 10.0), vec2(body.width() - lbl_w, 21.0));
+        let e1 = Rect::from_min_size(e1_full.min, vec2(e1_full.width() - arrow_w + 1.0, e1_full.height()));
+        drop_anchor = pos2(e1.left(), e1_full.bottom() + 1.0);
+        drop_width = e1_full.width().max(240.0);
         let resp = w::edit(
             ui,
             e1,
@@ -112,6 +130,33 @@ pub fn draw_enter(app: &mut App, ctx: &egui::Context, d: &mut EnterPassword, rec
         }
         if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             do_ok = true;
+        }
+
+        // 口令下拉（箭头按钮，与 WinRAR 的档案名/口令下拉同构）
+        let arrow = Rect::from_min_size(pos2(e1_full.right() - arrow_w, e1_full.top()), vec2(arrow_w, e1_full.height()));
+        let arid = ui.make_persistent_id(("pw-enter-arrow", rect.left() as i32));
+        let aresp = ui.interact(arrow, arid, egui::Sense::click());
+        {
+            let ap = ui.painter().with_clip_rect(arrow);
+            if aresp.is_pointer_button_down_on() {
+                w::pressed(&ap, arrow, FACE_PRESSED);
+            } else {
+                w::raised(&ap, arrow, FACE);
+            }
+            let c = arrow.center();
+            ap.add(egui::Shape::convex_polygon(
+                vec![
+                    pos2(c.x - 3.5, c.y - 2.0),
+                    pos2(c.x + 3.5, c.y - 2.0),
+                    pos2(c.x, c.y + 2.5),
+                ],
+                Color32::BLACK,
+                egui::Stroke::NONE,
+            ));
+        }
+        if aresp.clicked() {
+            d.drop_open = !d.drop_open;
+            just_opened = d.drop_open;
         }
 
         // 显示密码
@@ -155,6 +200,84 @@ pub fn draw_enter(app: &mut App, ctx: &egui::Context, d: &mut EnterPassword, rec
         let _ = body.bottom();
     });
 
+    // 口令下拉层（在选择之后处理，避免借用冲突）
+    if d.drop_open {
+        let items: Vec<(w::MenuItem, PwPick)> = {
+            let mut v: Vec<(w::MenuItem, PwPick)> = Vec::new();
+            for (i, e) in app.pw.entries.iter().enumerate() {
+                let label = format!(
+                    "{}    {}",
+                    if e.desc.is_empty() { "（无描述）" } else { &e.desc },
+                    crate::passwords::PasswordStore::mask(&e.password)
+                );
+                v.push((w::MenuItem::item(label, "密码管理器"), PwPick::Stored(i)));
+            }
+            if !app.pw.recent.is_empty() {
+                if !v.is_empty() {
+                    v.push((w::MenuItem::sep(), PwPick::Manage));
+                }
+                for (i, p) in app.pw.recent.iter().enumerate() {
+                    let label = format!("最近使用    {}", crate::passwords::PasswordStore::mask(p));
+                    v.push((w::MenuItem::item(label, ""), PwPick::Recent(i)));
+                }
+            }
+            v.push((w::MenuItem::sep(), PwPick::Manage));
+            v.push((w::MenuItem::item("管理密码…", ""), PwPick::Manage));
+            v
+        };
+        let labels: Vec<w::MenuItem> = items.iter().map(|(m, _)| m.clone()).collect();
+        let geom = w::menu_geom_ui(ctx, &labels);
+        // 锚点：密码框下拉箭头下方
+        let anchor = drop_anchor;
+        let panel = Rect::from_min_size(anchor, vec2(geom.width.max(drop_width), geom.height));
+        let hot = ctx.input(|i| i.pointer.hover_pos()).and_then(|hp| {
+            if !panel.contains(hp) {
+                return None;
+            }
+            Some(((hp.y - panel.top() - 2.0).max(0.0) / MENU_POPUP_ITEM_H) as usize)
+        });
+        let mut picked: Option<usize> = None;
+        egui::Area::new(egui::Id::unique(("pw-enter-drop", rect.left() as i32)))
+            .order(egui::Order::Foreground)
+            .fade_in(false)
+            .fixed_pos(anchor)
+            .show(ctx, |ui| {
+                ui.set_clip_rect(panel.expand(6.0));
+                ui.allocate_space(panel.size());
+                let p = ui.painter().with_clip_rect(panel.expand(6.0));
+                p.rect_filled(panel.translate(vec2(2.0, 2.0)), egui::CornerRadius::ZERO, Color32::from_black_alpha(48));
+                p.rect_filled(panel, egui::CornerRadius::ZERO, FACE);
+                p.rect_stroke(
+                    panel,
+                    egui::CornerRadius::ZERO,
+                    egui::Stroke::new(1.0, SHADOW),
+                    egui::StrokeKind::Inside,
+                );
+                picked = w::menu_popup_owned(ui, panel, &labels, hot);
+            });
+        if let Some(i) = picked {
+            match &items[i].1 {
+                PwPick::Stored(k) => d.pw = app.pw.entries[*k].password.clone(),
+                PwPick::Recent(k) => d.pw = app.pw.recent[*k].clone(),
+                PwPick::Manage => {
+                    d.drop_open = false;
+                    app.open_password_manager();
+                    return false;
+                }
+            }
+            d.error = None;
+            d.drop_open = false;
+        }
+        // 点面板外关闭（打开的那一帧跳过）
+        if !just_opened {
+            if let Some(c) = w::any_click(ctx) {
+                if !panel.expand(2.0).contains(c) {
+                    d.drop_open = false;
+                }
+            }
+        }
+    }
+
     if open_manager {
         app.open_password_manager();
     }
@@ -176,7 +299,7 @@ pub fn draw_enter(app: &mut App, ctx: &egui::Context, d: &mut EnterPassword, rec
                 used_for: name,
             });
         }
-        app.pw.session = Some(pw.clone());
+        app.pw.remember(&pw);
         match d.retry.clone() {
             Some(Retry::List(p)) => app.start_list_archive(p, vec![pw]),
             Some(Retry::Test(p)) => app.spawn_test(p, Some(pw)),

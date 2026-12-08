@@ -24,6 +24,8 @@ fn main() -> eframe::Result<()> {
     // 启动目录 / 启动档案
     let mut start_dir = sys::default_start_dir();
     let mut open: Option<PathBuf> = None;
+    // `--extract <档案>` / `-x <档案>`：直接弹解压对话框（供文件管理器右键调用）
+    let extract_mode = args.iter().any(|a| a == "--extract" || a == "-x");
     for a in &args {
         let p = PathBuf::from(a);
         if p.is_file() {
@@ -59,7 +61,11 @@ fn main() -> eframe::Result<()> {
         Box::new(move |cc| {
             let mut app = state::App::new(cc, seven.clone(), start_dir.clone());
             if let Some(p) = open.clone() {
-                app.open_archive(p);
+                if extract_mode {
+                    app.open_extract_for(p);
+                } else {
+                    app.open_archive(p);
+                }
             }
             Ok(Box::new(app) as Box<dyn eframe::App>)
         }),
