@@ -1,0 +1,469 @@
+//! 应用状态：行模型、归档视图、后台任务、设置。
+
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::Receiver;
+use std::sync::Arc;
+
+use lnzip_core::model::{ArchiveInfo, Entry, SortKey};
+use lnzip_core::seven::SevenZip;
+use lnzip_ui::listview::{ListRow, ListState, ViewMode};
+use lnzip_ui::{icons::kind_for_name, theme};
+
+use crate::passwords::PasswordStore;
+
+// ---------------------------------------------------------------------------
+// 列表行
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Default)]
+pub struct Row {
+    pub name: String,
+    /// 文件系统全路径（归档行里为归档路径）
+    pub path: PathBuf,
+    /// 归档内路径（文件系统行为空）
+    pub entry: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub size_known: bool,
+    pub packed: u64,
+    pub packed_known: bool,
+    pub kind: String,
+    pub modified: String,
+    pub crc: String,
+    pub attrs: String,
+}
+
+impl Row {
+    pub fn to_list(&self) -> ListRow {
+        ListRow {
+            name: self.name.clone(),
+            icon: Some(kind_for_name(&self.name, self.is_dir)),
+            is_dir: self.is_dir,
+            size: self.size,
+            size_known: self.size_known,
+            packed: self.packed,
+            packed_known: self.packed_known,
+            kind: self.kind.clone(),
+            modified: self.modified.clone(),
+            crc: self.crc.clone(),
+            attrs: self.attrs.clone(),
+        }
+    }
+}
+
+/// 按列比较（名称列区分目录/文件，其余列同值再按名称稳定排序）。
+pub fn cmp_rows(a: &Row, b: &Row, key: SortKey, asc: bool, dirs_first: bool) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    if dirs_first && a.is_dir != b.is_dir {
+        return if a.is_dir { Ordering::Less } else { Ordering::Greater };
+    }
+    let base = match key {
+        SortKey::Name => natural_cmp(&a.name, &b.name),
+        SortKey::Size => a.size.cmp(&b.size),
+        SortKey::Packed => a.packed.cmp(&b.packed),
+        SortKey::Kind => a.kind.cmp(&b.kind),
+        SortKey::Modified => a.modified.cmp(&b.modified),
+        SortKey::Crc => a.crc.cmp(&b.crc),
+        SortKey::Attr => a.attrs.cmp(&b.attrs),
+    };
+    let base = if base == Ordering::Equal { natural_cmp(&a.name, &b.name) } else { base };
+    if asc {
+        base
+    } else {
+        base.reverse()
+    }
+}
+
+/// 自然序比较：数字段按数值，大小写不敏感（Windows 资源管理器口径）。
+pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let al: Vec<char> = a.to_lowercase().chars().collect();
+    let bl: Vec<char> = b.to_lowercase().chars().collect();
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < al.len() && j < bl.len() {
+        let ca = al[i];
+        let cb = bl[j];
+        if ca.is_ascii_digit() && cb.is_ascii_digit() {
+            let sa: String = al[i..].iter().take_while(|c| c.is_ascii_digit()).collect();
+            let sb: String = bl[j..].iter().take_while(|c| c.is_ascii_digit()).collect();
+            let na: u128 = sa.parse().unwrap_or(0);
+            let nb: u128 = sb.parse().unwrap_or(0);
+            match na.cmp(&nb) {
+                Ordering::Equal => {}
+                o => return o,
+            }
+            i += sa.len();
+            j += sb.len();
+            continue;
+        }
+        match ca.cmp(&cb) {
+            Ordering::Equal => {
+                i += 1;
+                j += 1;
+            }
+            o => return o,
+        }
+    }
+    al.len().cmp(&bl.len())
+}
+
+// ---------------------------------------------------------------------------
+// 归档视图
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Default)]
+pub struct ArchiveView {
+    pub path: PathBuf,
+    pub info: ArchiveInfo,
+    pub entries: Vec<Entry>,
+    /// 归档内当前前缀（"" = 根，否则形如 "src/"）
+    pub prefix: String,
+}
+
+impl ArchiveView {
+    /// 当前前缀下的直接子项 → 行。
+    ///
+    /// 归档里既可能有显式目录条目（`src/`、`src`），也可能只有文件路径（`src/a.txt`），
+    /// 因此目录一律"合成"并按名字去重，文件只在当前层直接出现。
+    pub fn rows(&self) -> Vec<Row> {
+        use std::collections::BTreeMap;
+        let mut files: Vec<Row> = Vec::new();
+        let mut dirs: BTreeMap<String, String> = BTreeMap::new(); // 目录名 → 修改时间
+
+        for e in &self.entries {
+            let Some(rest) = e.name.strip_prefix(&self.prefix) else { continue };
+            let rest = rest.trim_end_matches('/');
+            if rest.is_empty() {
+                continue;
+            }
+            match rest.split_once('/') {
+                Some((dir, tail)) => {
+                    if !dir.is_empty() {
+                        dirs.entry(dir.to_string()).or_insert_with(|| {
+                            // 用显式目录条目的时间（若存在）
+                            if let Some(d) = self
+                                .entries
+                                .iter()
+                                .find(|x| x.is_dir && x.name.trim_end_matches('/') == format!("{}{}", self.prefix, dir))
+                            {
+                                lnzip_core::model::format_modified(&d.modified)
+                            } else {
+                                String::new()
+                            }
+                        });
+                    }
+                    let _ = tail;
+                }
+                None => {
+                    if e.is_dir {
+                        dirs.entry(rest.to_string())
+                            .or_insert_with(|| lnzip_core::model::format_modified(&e.modified));
+                        continue;
+                    }
+                    files.push(Row {
+                        name: rest.to_string(),
+                        path: self.path.clone(),
+                        entry: e.name.clone(),
+                        is_dir: false,
+                        size: e.size,
+                        size_known: true,
+                        packed: e.packed,
+                        packed_known: true,
+                        kind: lnzip_core::model::kind_label(rest, false, true),
+                        modified: lnzip_core::model::format_modified(&e.modified),
+                        crc: e.crc.clone(),
+                        attrs: "..A..".into(),
+                    });
+                }
+            }
+        }
+
+        let mut out: Vec<Row> = dirs
+            .into_iter()
+            .map(|(name, modified)| Row {
+                name: name.clone(),
+                path: self.path.clone(),
+                entry: format!("{}{}/", self.prefix, name),
+                is_dir: true,
+                size: 0,
+                size_known: false,
+                packed: 0,
+                packed_known: false,
+                kind: "文件夹".into(),
+                modified,
+                crc: String::new(),
+                attrs: "D....".into(),
+            })
+            .collect();
+        out.append(&mut files);
+        out
+    }
+
+    /// 归档内当前位置的显示名（`archive.7z` 或 `archive.7z/src`）
+    pub fn display_path(&self) -> String {
+        if self.prefix.is_empty() {
+            self.path.display().to_string()
+        } else {
+            format!("{}/{}", self.path.display(), self.prefix.trim_end_matches('/'))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 后台任务
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TaskKind {
+    List,
+    Add,
+    Extract,
+    Test,
+    Delete,
+}
+
+impl TaskKind {
+    pub fn title(self) -> &'static str {
+        match self {
+            TaskKind::List => "正在扫描压缩文件内容",
+            TaskKind::Add => "正在创建压缩文件",
+            TaskKind::Extract => "正在解压",
+            TaskKind::Test => "正在测试压缩文件",
+            TaskKind::Delete => "正在删除文件",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum TaskEvent {
+    Percent(u32),
+    Item(String),
+    Log(String),
+    /// 列举结果（大结构，直接走通道，不放 TLS）
+    Listing(PathBuf, lnzip_core::model::Listing, Option<String>),
+    Done(Result<i32, String>),
+}
+
+/// 任务完成后的动作
+#[derive(Clone, Debug)]
+pub enum PostAction {
+    None,
+    RefreshList,
+    OpenDir(PathBuf),
+}
+
+pub struct Task {
+    pub kind: TaskKind,
+    pub title: String,
+    pub target: String,
+    pub pct: u32,
+    pub item: String,
+    pub log: Vec<String>,
+    pub cancel: Arc<AtomicBool>,
+    pub rx: Receiver<TaskEvent>,
+    pub started: std::time::Instant,
+    pub finished: Option<Result<i32, String>>,
+    pub post: PostAction,
+    /// 密码候选（列表任务重试用尽后提示输入）
+    pub pw_candidates: Vec<String>,
+    pub archive_path: Option<PathBuf>,
+    pub backgrounded: bool,
+    /// 输入数据总量提示（用于估算速度/剩余时间）
+    pub total_hint: u64,
+    /// 完成后打开密码管理器条目的索引（密码试用成功时）
+    pub used_password: Option<String>,
+    /// 该任务解压后要打开的目标目录
+    pub out_dir: Option<PathBuf>,
+    /// 列举任务的结果
+    pub list_result: Option<(PathBuf, lnzip_core::model::Listing, Option<String>)>,
+}
+
+impl Task {
+    pub fn elapsed(&self) -> f32 {
+        self.started.elapsed().as_secs_f32()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 设置
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub struct Settings {
+    pub default_format: usize,
+    pub default_level: usize,
+    pub view: ViewMode,
+    pub show_toolbar: bool,
+    pub show_statusbar: bool,
+    pub dirs_first: bool,
+    pub group_by_type: bool,
+    pub confirm_delete: bool,
+    pub auto_try_passwords: bool,
+    pub cols: [f32; 7],
+    pub win: [f32; 2],
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            default_format: 0,
+            default_level: 3,
+            view: ViewMode::Details,
+            show_toolbar: true,
+            show_statusbar: true,
+            dirs_first: true,
+            group_by_type: false,
+            confirm_delete: true,
+            auto_try_passwords: true,
+            cols: lnzip_core::model::COLUMN_WIDTHS,
+            win: [900.0, 560.0],
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 主状态
+// ---------------------------------------------------------------------------
+
+pub enum Dialog {
+    None,
+    Add(Box<crate::dialogs_add::AddDialog>),
+    Extract(Box<crate::dialogs_extract::ExtractDialog>),
+    EnterPassword(Box<crate::dialogs_password::EnterPassword>),
+    SetPassword(Box<crate::dialogs_password::SetPassword>),
+    PasswordManager(Box<crate::dialogs_password::ManagerDialog>),
+    PasswordEdit(Box<crate::dialogs_password::EditDialog>),
+    Info(Box<crate::dialogs_misc::InfoDialog>),
+    About,
+    Options(Box<crate::dialogs_misc::OptionsDialog>),
+    Find(Box<crate::dialogs_misc::FindDialog>),
+    Message(Box<crate::dialogs_misc::MessageBox>),
+}
+
+impl Dialog {
+    pub fn title(&self) -> &str {
+        match self {
+            Dialog::None => "",
+            Dialog::Add(_) => "压缩文件名和参数",
+            Dialog::Extract(_) => "解压路径和选项",
+            Dialog::EnterPassword(_) => "输入密码",
+            Dialog::SetPassword(_) => "设置密码",
+            Dialog::PasswordManager(_) => "密码管理器",
+            Dialog::PasswordEdit(d) => d.title(),
+            Dialog::Info(_) => "信息",
+            Dialog::About => "关于 Lnzip",
+            Dialog::Options(_) => "设置",
+            Dialog::Find(_) => "查找",
+            Dialog::Message(m) => &m.title,
+        }
+    }
+
+    pub fn size(&self) -> egui::Vec2 {
+        match self {
+            Dialog::None => egui::vec2(0.0, 0.0),
+            Dialog::Add(_) => egui::vec2(440.0, 400.0),
+            Dialog::Extract(_) => egui::vec2(440.0, 364.0),
+            Dialog::EnterPassword(_) => egui::vec2(400.0, 216.0),
+            Dialog::SetPassword(_) => egui::vec2(370.0, 196.0),
+            Dialog::PasswordManager(_) => egui::vec2(524.0, 330.0),
+            Dialog::PasswordEdit(_) => egui::vec2(392.0, 226.0),
+            Dialog::Info(_) => egui::vec2(420.0, 286.0),
+            Dialog::About => egui::vec2(392.0, 236.0),
+            Dialog::Options(_) => egui::vec2(430.0, 300.0),
+            Dialog::Find(_) => egui::vec2(380.0, 168.0),
+            Dialog::Message(m) => egui::vec2(380.0, m.height),
+        }
+    }
+}
+
+pub struct App {
+    pub seven: Option<SevenZip>,
+    pub seven_note: String,
+    pub cwd: PathBuf,
+    pub archive: Option<ArchiveView>,
+    pub rows: Vec<Row>,
+    /// 查找过滤（None = 不过滤）
+    pub filter: Option<String>,
+    /// 路径历史（下拉框）
+    pub history: Vec<PathBuf>,
+    /// 当前目录可用空间（字节），用于状态栏第二段
+    pub free_space: Option<u64>,
+    pub list: ListState,
+    pub settings: Settings,
+    pub pw: PasswordStore,
+    pub msg: String,
+    pub recent: Vec<PathBuf>,
+    pub menu_open: Option<usize>,
+    /// 当前帧的菜单模型（弹出层定位用）
+    pub menu_model: Vec<crate::menus::MenuDef>,
+    /// 窗口矩形（弹出层定位用）
+    pub window_rect: egui::Rect,
+    /// 路径下拉是否展开
+    pub path_popup_open: bool,
+    /// 二级弹出（最近档案 / 文件列表 / 查看）
+    pub submenu: Option<(usize, Vec<(lnzip_ui::widgets::MenuItem, crate::menus::Act)>)>,
+    pub dialogs: Vec<Dialog>,
+    pub task: Option<Task>,
+    pub maximized: bool,
+    pub caption_font: String,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>, seven: Option<SevenZip>, cwd: PathBuf) -> Self {
+        let cfg = crate::sys::config_path();
+        let settings = Settings::load(&cfg);
+        let pw = PasswordStore::load(&cfg);
+        let mut list = ListState::default();
+        list.view = settings.view;
+        list.cols = settings.cols;
+        list.sort_key = SortKey::Name;
+        list.sort_asc = true;
+        let caption_font = theme::install_fonts(&cc.egui_ctx).unwrap_or_else(|| "系统默认".to_string());
+        let seven_note = match &seven {
+            Some(s) => format!("{} — {}", s.exe.display(), s.version),
+            None => "未找到 7z（请安装 p7zip / 7zip）".to_string(),
+        };
+        let mut app = Self {
+            seven,
+            seven_note,
+            cwd: cwd.clone(),
+            archive: None,
+            rows: Vec::new(),
+            filter: None,
+            history: vec![cwd.clone()],
+            free_space: None,
+            list,
+            settings,
+            pw,
+            msg: "就绪".to_string(),
+            recent: Vec::new(),
+            menu_open: None,
+            menu_model: Vec::new(),
+            window_rect: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 560.0)),
+            path_popup_open: false,
+            submenu: None,
+            dialogs: Vec::new(),
+            task: None,
+            maximized: false,
+            caption_font,
+        };
+        app.reload();
+        app
+    }
+
+    /// 顶层对话框
+
+    pub fn has_modal(&self) -> bool {
+        !self.dialogs.is_empty()
+    }
+
+    pub fn push_dialog(&mut self, d: Dialog) {
+        self.dialogs.push(d);
+    }
+
+
+    pub fn message(&mut self, title: &str, text: &str) {
+        self.push_dialog(Dialog::Message(Box::new(crate::dialogs_misc::MessageBox::ok(title, text))));
+    }
+}

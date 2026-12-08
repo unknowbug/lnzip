@@ -1,0 +1,38 @@
+# Lnzip 产物主索引（仅 Lead 写）
+version: 1
+artifacts:
+  - id: core-seven-probe
+    module: core-seven
+    path: .artifacts/core-seven/probe.md
+    kind: probe
+    status: candidate
+    producer: lead
+    evidence: 本机 7z 26.02 实测命令输出（P1-P8）
+    created: 2026-12-08
+
+  - id: ui-metrics
+    module: ui-theme
+    path: crates/lnzip-ui/src/theme.rs
+    kind: spec
+    status: candidate
+    producer: lead
+    evidence: 版面度量 T1/T2 常量集中于 theme.rs，与 README 表格一一对应
+    created: 2026-12-08
+
+  - id: password-store
+    module: app-dialogs
+    path: crates/lnzip-app/src/passwords.rs
+    kind: impl
+    status: candidate
+    producer: lead
+    evidence: 单测 obfuscation_roundtrip / glob / candidates_order / entry_matching 全绿
+    created: 2026-12-08
+
+  - id: seven-backend
+    module: core-seven
+    path: crates/lnzip-core/src/seven.rs
+    kind: impl
+    status: candidate
+    producer: lead
+    evidence: 单测 slt_parse / percent_parse / token_split 全绿；端到端 7z 调用日志见 knowledge/discovered/7z-cli.md
+    created: 2026-12-08

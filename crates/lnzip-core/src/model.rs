@@ -1,0 +1,251 @@
+//! 归档数据模型与显示格式化。
+//!
+//! 所有字段均来自 `7z l -slt` 的「Key = Value」行；缺失字段保持空串/0，
+//! 不猜测、不补默认值。
+
+use std::fmt;
+
+/// 归档级元信息（`7z l -slt` 输出中 `----------` 之前的块）。
+#[derive(Clone, Debug, Default)]
+pub struct ArchiveInfo {
+    pub path: String,
+    pub kind: String,
+    pub physical_size: u64,
+    pub headers_size: u64,
+    pub method: String,
+    pub solid: bool,
+    pub blocks: u64,
+    pub encrypted: bool,
+}
+
+/// 单个归档条目（`7z l -slt` 输出中 `----------` 之后的块）。
+#[derive(Clone, Debug, Default)]
+pub struct Entry {
+    pub name: String,
+    pub size: u64,
+    pub packed: u64,
+    pub modified: String,
+    pub attributes: String,
+    pub crc: String,
+    pub encrypted: bool,
+    pub method: String,
+    pub block: String,
+    pub is_dir: bool,
+}
+
+impl Entry {
+    /// 顶层名（用于解压选中项时传给 7z 的路径实参）。
+    pub fn as_path(&self) -> &str {
+        &self.name
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Listing {
+    pub info: ArchiveInfo,
+    pub entries: Vec<Entry>,
+    pub warnings: String,
+}
+
+// ---------------------------------------------------------------------------
+// 显示格式化（WinRAR 中文版口径）
+// ---------------------------------------------------------------------------
+
+/// 字节数 → 千分位十进制串，例：`200261` → `"200,261"`。
+/// WinRAR 的「大小 / 压缩后」两列用的就是这个格式（不带单位）。
+pub fn format_bytes_grouped(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// 状态栏用的紧凑格式：按 1024 进位，保留 1 位小数并带单位。
+pub fn format_bytes_compact(n: u64) -> String {
+    const UNITS: [&str; 6] = ["字节", "KB", "MB", "GB", "TB", "PB"];
+    let mut v = n as f64;
+    let mut i = 0usize;
+    while v >= 1024.0 && i + 1 < UNITS.len() {
+        v /= 1024.0;
+        i += 1;
+    }
+    if i == 0 {
+        format!("{n} {}", UNITS[0])
+    } else if v >= 100.0 {
+        format!("{v:.0} {}", UNITS[i])
+    } else {
+        format!("{v:.1} {}", UNITS[i])
+    }
+}
+
+/// 修改时间：`2026-12-08 15:42:54.9795778` → `2026-12-08 15:42`（WinRAR 默认分钟精度）。
+pub fn format_modified(raw: &str) -> String {
+    let t = raw.trim();
+    if t.is_empty() {
+        return String::new();
+    }
+    // 取 "YYYY-MM-DD HH:MM"
+    if t.len() >= 16 {
+        t[..16].to_string()
+    } else {
+        t.to_string()
+    }
+}
+
+/// DOS 风格属性串（WinRAR「属性」列口径）：`D` `R` `H` `S` `A`，空位补 `.`。
+pub fn attrs_dos(is_dir: bool, readonly: bool, hidden: bool, system: bool, archive_bit: bool) -> String {
+    let mut s = String::with_capacity(5);
+    s.push(if is_dir { 'D' } else { '.' });
+    s.push(if readonly { 'R' } else { '.' });
+    s.push(if hidden { 'H' } else { '.' });
+    s.push(if system { 'S' } else { '.' });
+    s.push(if archive_bit { 'A' } else { '.' });
+    s
+}
+
+/// 从 `7z -slt` 的 `Attributes` 字段（形如 `D drwxrwxr-x`）解出 Unix 权限串。
+pub fn unix_mode_of(attributes: &str) -> String {
+    let mut it = attributes.split_whitespace();
+    let first = it.next().unwrap_or("");
+    if first.len() > 1 {
+        // 只有 D 标记、没有权限串时退化为目录标记
+        return first.to_string();
+    }
+    it.find(|s| s.len() == 10).unwrap_or("").to_string()
+}
+
+/// 「类型」列文案。无桌面 shell 的类型库，按扩展名给出与 WinRAR 同构的措辞。
+pub fn kind_label(name: &str, is_dir: bool, in_archive: bool) -> String {
+    if is_dir {
+        return "文件夹".to_string();
+    }
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    let archive_ext = matches!(
+        ext.as_str(),
+        "7z" | "zip" | "rar" | "tar" | "gz" | "tgz" | "bz2" | "tbz" | "xz" | "txz" | "zst" | "cab" | "iso" | "lzh" | "arj"
+    );
+    if ext.is_empty() {
+        return if in_archive { "文件".into() } else { "文件".into() };
+    }
+    if archive_ext {
+        format!("{} 压缩文件", ext.to_ascii_uppercase())
+    } else {
+        format!("{} 文件", ext.to_ascii_uppercase())
+    }
+}
+
+/// 归档格式的扩展名（用于「压缩文件名」自动补全）。
+pub fn default_ext(format: &str) -> &'static str {
+    match format {
+        "zip" => ".zip",
+        "tar" => ".tar",
+        "gz" => ".tar.gz",
+        "bz2" => ".tar.bz2",
+        "xz" => ".tar.xz",
+        _ => ".7z",
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SortKey {
+    Name,
+    Size,
+    Packed,
+    Kind,
+    Modified,
+    Crc,
+    Attr,
+}
+
+impl SortKey {
+    pub fn index(self) -> usize {
+        match self {
+            SortKey::Name => 0,
+            SortKey::Size => 1,
+            SortKey::Packed => 2,
+            SortKey::Kind => 3,
+            SortKey::Modified => 4,
+            SortKey::Crc => 5,
+            SortKey::Attr => 6,
+        }
+    }
+    pub fn from_index(i: usize) -> SortKey {
+        match i {
+            1 => SortKey::Size,
+            2 => SortKey::Packed,
+            3 => SortKey::Kind,
+            4 => SortKey::Modified,
+            5 => SortKey::Crc,
+            6 => SortKey::Attr,
+            _ => SortKey::Name,
+        }
+    }
+}
+
+impl fmt::Display for SortKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let s = match self {
+            SortKey::Name => "名称",
+            SortKey::Size => "大小",
+            SortKey::Packed => "压缩后",
+            SortKey::Kind => "类型",
+            SortKey::Modified => "修改时间",
+            SortKey::Crc => "CRC32",
+            SortKey::Attr => "属性",
+        };
+        f.write_str(s)
+    }
+}
+
+/// 列标题（详细信息视图，WinRAR 中文版 7 列，顺序冻结）。
+pub const COLUMNS: [&str; 7] = ["名称", "大小", "压缩后", "类型", "修改时间", "CRC32", "属性"];
+
+/// 列默认宽度（px @96DPI）。
+pub const COLUMN_WIDTHS: [f32; 7] = [230.0, 78.0, 78.0, 92.0, 120.0, 78.0, 62.0];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grouped_bytes() {
+        assert_eq!(format_bytes_grouped(0), "0");
+        assert_eq!(format_bytes_grouped(999), "999");
+        assert_eq!(format_bytes_grouped(1000), "1,000");
+        assert_eq!(format_bytes_grouped(200261), "200,261");
+        assert_eq!(format_bytes_grouped(1234567890), "1,234,567,890");
+    }
+
+    #[test]
+    fn compact_bytes() {
+        assert_eq!(format_bytes_compact(512), "512 字节");
+        assert_eq!(format_bytes_compact(2048), "2.0 KB");
+        assert_eq!(format_bytes_compact(200261), "196 KB");
+    }
+
+    #[test]
+    fn modified_truncation() {
+        assert_eq!(format_modified("2026-12-08 15:42:54.9795778"), "2026-12-08 15:42");
+        assert_eq!(format_modified(""), "");
+    }
+
+    #[test]
+    fn sort_key_roundtrip() {
+        for i in 0..7 {
+            assert_eq!(SortKey::from_index(i).index(), i);
+        }
+    }
+
+    #[test]
+    fn kind_labels() {
+        assert_eq!(kind_label("src", true, false), "文件夹");
+        assert_eq!(kind_label("a.7z", false, false), "7Z 压缩文件");
+        assert_eq!(kind_label("a.txt", false, false), "TXT 文件");
+        assert_eq!(kind_label("README", false, true), "文件");
+    }
+}

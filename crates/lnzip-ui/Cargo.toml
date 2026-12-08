@@ -1,0 +1,9 @@
+[package]
+name = "lnzip-ui"
+version.workspace = true
+edition.workspace = true
+description = "Win32 classic 主题与自绘控件（egui）"
+
+[dependencies]
+egui = "0.38"
+lnzip-core = { path = "../lnzip-core" }

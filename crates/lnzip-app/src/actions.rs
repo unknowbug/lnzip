@@ -1,0 +1,941 @@
+//! 动作层：目录/归档导航、7z 任务派发、状态栏数据、菜单与工具栏分发。
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+
+use lnzip_core::model::{format_bytes_compact, format_bytes_grouped};
+use lnzip_core::seven::{AddOptions, Event, ExtractOptions, SevenZip};
+
+use crate::menus::Act;
+use crate::state::{cmp_rows, App, ArchiveView, Dialog, PostAction, Row, Task, TaskEvent, TaskKind};
+use crate::sys;
+
+impl App {
+    // ---------------------------------------------------------------
+    // 列举 / 排序 / 状态
+    // ---------------------------------------------------------------
+
+    pub fn reload(&mut self) {
+        if let Some(ar) = &self.archive {
+            self.rows = ar.rows();
+        } else {
+            let (rows, err) = sys::fs_rows(&self.cwd);
+            if let Some(e) = err {
+                self.msg = e;
+            }
+            self.rows = rows;
+            self.free_space = free_space(&self.cwd);
+        }
+        self.sort_rows();
+        self.list.sel.clear();
+        self.list.focus = 0;
+        self.list.anchor = 0;
+        self.list.scroll = 0.0;
+        self.msg = if self.rows.is_empty() { "就绪".to_string() } else { String::new() };
+    }
+
+    pub fn sort_rows(&mut self) {
+        let key = self.list.sort_key;
+        let asc = self.list.sort_asc;
+        let dirs_first = self.settings.dirs_first;
+        self.rows.sort_by(|a, b| cmp_rows(a, b, key, asc, dirs_first));
+        if let Some(f) = &self.filter {
+            let f = f.to_lowercase();
+            self.rows.retain(|r| r.name.to_lowercase().contains(&f));
+        }
+    }
+
+    /// 当前路径显示文本（标题栏 / 导航栏）
+    pub fn location_label(&self) -> String {
+        match &self.archive {
+            Some(a) => a.display_path(),
+            None => self.cwd.display().to_string(),
+        }
+    }
+
+    /// 状态栏三段
+    pub fn status_parts(&self) -> [String; 3] {
+        let n_all = self.rows.len();
+        let bytes_all: u64 = self.rows.iter().filter(|r| r.size_known).map(|r| r.size).sum();
+        let p1 = if self.list.sel.is_empty() {
+            format!("{} 个对象, {} 字节", n_all, format_bytes_grouped(bytes_all))
+        } else {
+            let k = self.list.sel.len();
+            let bytes: u64 = self
+                .list
+                .sel
+                .iter()
+                .filter_map(|&i| self.rows.get(i))
+                .filter(|r| r.size_known)
+                .map(|r| r.size)
+                .sum();
+            format!("已选 {} / {} 个对象, {} 字节", k, n_all, format_bytes_grouped(bytes))
+        };
+        let p2 = match &self.archive {
+            Some(a) => {
+                let orig: u64 = a.entries.iter().filter(|e| !e.is_dir).map(|e| e.size).sum();
+                let packed: u64 = a.entries.iter().filter(|e| !e.is_dir).map(|e| e.packed).sum();
+                let ratio = if orig > 0 {
+                    (100.0 - (packed as f64 / orig as f64) * 100.0).clamp(0.0, 99.0)
+                } else {
+                    0.0
+                };
+                format!("压缩率 {ratio:.0}%")
+            }
+            None => match self.free_space {
+                Some(b) => format!("可用 {}", format_bytes_compact(b)),
+                None => String::new(),
+            },
+        };
+        let p3 = if self.msg.is_empty() {
+            self.last_status_text()
+        } else {
+            self.msg.clone()
+        };
+        [p1, p2, p3]
+    }
+
+    fn last_status_text(&self) -> String {
+        if let Some(t) = &self.task {
+            format!("{}…", t.title)
+        } else if self.pw.session.is_some() {
+            "就绪（已设置密码）".to_string()
+        } else {
+            "就绪".to_string()
+        }
+    }
+
+    pub fn selected_rows(&self) -> Vec<Row> {
+        self.list.sel.iter().filter_map(|&i| self.rows.get(i).cloned()).collect()
+    }
+
+
+    // ---------------------------------------------------------------
+    // 导航
+    // ---------------------------------------------------------------
+
+    pub fn navigate_to(&mut self, dir: PathBuf) {
+        if !dir.is_dir() {
+            self.msg = format!("不是有效的文件夹：{}", dir.display());
+            return;
+        }
+        self.archive = None;
+        self.cwd = dir;
+        self.history.push(self.cwd.clone());
+        if self.history.len() > 60 {
+            self.history.remove(0);
+        }
+        self.reload();
+    }
+
+    pub fn go_up(&mut self) {
+        if let Some(ar) = &mut self.archive {
+            if !ar.prefix.is_empty() {
+                let mut p = ar.prefix.trim_end_matches('/').to_string();
+                if let Some(pos) = p.rfind('/') {
+                    p.truncate(pos + 1);
+                } else {
+                    p.clear();
+                }
+                ar.prefix = p;
+                let path = ar.path.clone();
+                self.archive = Some(ar.clone());
+                self.rows = self.archive.as_ref().map(|a| a.rows()).unwrap_or_default();
+                self.sort_rows();
+                self.list.sel.clear();
+                self.list.focus = 0;
+                self.list.scroll = 0.0;
+                self.msg = format!("{}", path.display());
+                return;
+            }
+            // 归档根：回到文件系统
+            let dir = self.cwd.clone();
+            self.archive = None;
+            self.cwd = dir;
+            self.reload();
+            return;
+        }
+        if let Some(p) = self.cwd.parent() {
+            let p = p.to_path_buf();
+            self.navigate_to(p);
+        }
+    }
+
+    /// 打开某一行（双击 / 回车）
+    pub fn open_row(&mut self, i: usize) {
+        let Some(row) = self.rows.get(i).cloned() else { return };
+        if self.archive.is_some() {
+            if row.is_dir {
+                if let Some(ar) = &mut self.archive {
+                    ar.prefix = row.entry.clone();
+                }
+                self.rows = self.archive.as_ref().map(|a| a.rows()).unwrap_or_default();
+                self.sort_rows();
+                self.list.sel.clear();
+                self.list.focus = 0;
+                self.list.scroll = 0.0;
+            } else {
+                self.view_entry(&row);
+            }
+            return;
+        }
+        if row.is_dir {
+            let p = row.path.clone();
+            self.navigate_to(p);
+        } else if lnzip_ui::icons::looks_like_archive(&row.name) {
+            let p = row.path.clone();
+            self.open_archive(p);
+        } else {
+            sys::open_with_system(&row.path);
+            self.msg = format!("打开 {}", row.name);
+        }
+    }
+
+    /// 归档内「查看」：解到临时目录再交给系统打开器（与 WinRAR 的 查看 行为一致）
+    pub fn view_entry(&mut self, row: &Row) {
+        let Some(ar) = &self.archive else { return };
+        let archive = ar.path.clone();
+        let name = row.entry.clone();
+        let dir = std::env::temp_dir().join(format!("lnzip-view-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let opts = ExtractOptions {
+            password: self.pw.session.clone(),
+            flat: true,
+            ..Default::default()
+        };
+        let target = dir.join(row.name.clone());
+        self.spawn_extract(archive, dir.clone(), vec![name], opts, false);
+        self.msg = format!("查看 {}", row.name);
+        let _ = target;
+    }
+
+    // ---------------------------------------------------------------
+    // 归档打开（含密码候选试用）
+    // ---------------------------------------------------------------
+
+    pub fn open_archive(&mut self, path: PathBuf) {
+        if let Some(p) = &self.archive {
+            if p.path == path {
+                return;
+            }
+        }
+        let candidates = self.pw.candidates(&path, self.settings.auto_try_passwords);
+        self.start_list_archive(path, candidates);
+    }
+
+    pub fn start_list_archive(&mut self, path: PathBuf, candidates: Vec<String>) {
+        let Some(_seven) = self.seven.clone() else {
+            self.message("Lnzip", "未找到 7z 命令，无法打开压缩文件。\n请安装 p7zip 或 7zip 后重试。");
+            return;
+        };
+        let total = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        self.spawn_task(
+            TaskKind::List,
+            path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
+            total,
+            PostAction::None,
+            candidates.clone(),
+            Some(path.clone()),
+            None,
+            move |seven: SevenZip, cancel: Arc<AtomicBool>, tx: Sender<TaskEvent>| {
+                let mut attempt = 0usize;
+                let result = loop {
+                    let pw = candidates.get(attempt).cloned();
+                    let out = seven.list(&path, pw.as_deref());
+                    match out {
+                        Ok(listing) => break Ok((listing, pw)),
+                        Err(e) => {
+                            let msg = e.to_string();
+                            attempt += 1;
+                            if attempt < candidates.len() && looks_like_password_error(&msg) {
+                                let _ = tx.send(TaskEvent::Log(format!("密码不正确，尝试下一个候选（第 {} 个）", attempt)));
+                                continue;
+                            }
+                            if looks_like_password_error(&msg) || attempt >= candidates.len() {
+                                break Err(msg);
+                            }
+                        }
+                    }
+                    if cancel.load(Ordering::SeqCst) {
+                        break Err("已取消".to_string());
+                    }
+                };
+                match result {
+                    Ok((listing, used)) => {
+                        let _ = tx.send(TaskEvent::Log(format!("共 {} 个条目", listing.entries.len())));
+                        let _ = tx.send(TaskEvent::Percent(100));
+                        let _ = tx.send(TaskEvent::Listing(path.clone(), listing, used));
+                        let _ = tx.send(TaskEvent::Done(Ok(0)));
+                    }
+                    Err(e) => {
+                        let _ = tx.send(TaskEvent::Done(Err(e)));
+                    }
+                }
+            },
+        );
+    }
+
+    // ---------------------------------------------------------------
+    // 解压 / 压缩 / 测试 / 删除
+    // ---------------------------------------------------------------
+
+    pub fn spawn_extract(
+        &mut self,
+        archive: PathBuf,
+        dest: PathBuf,
+        names: Vec<String>,
+        opts: ExtractOptions,
+        open_after: bool,
+    ) {
+        let Some(_seven) = self.seven.clone() else {
+            self.message("Lnzip", "未找到 7z 命令。");
+            return;
+        };
+        let total = std::fs::metadata(&archive).map(|m| m.len()).unwrap_or(0);
+        let target_label = archive
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let post = if open_after { PostAction::OpenDir(dest.clone()) } else { PostAction::RefreshList };
+        let dest2 = dest.clone();
+        let archive2 = archive.clone();
+        self.spawn_task(
+            TaskKind::Extract,
+            target_label,
+            total,
+            post,
+            Vec::new(),
+            Some(archive.clone()),
+            Some(dest.clone()),
+            move |seven: SevenZip, cancel: Arc<AtomicBool>, tx: Sender<TaskEvent>| {
+                let cb_tx = tx.clone();
+                let r = seven.extract(&archive2, &dest2, &names, &opts, &cancel, |e| match e {
+                    Event::Percent(p) => {
+                        let _ = cb_tx.send(TaskEvent::Percent(p));
+                    }
+                    Event::Item(i) => {
+                        let _ = cb_tx.send(TaskEvent::Item(i));
+                    }
+                    Event::Log(l) => {
+                        let _ = cb_tx.send(TaskEvent::Log(l));
+                    }
+                });
+                let _ = tx.send(TaskEvent::Done(r.map_err(|e| e.to_string())));
+            },
+        );
+    }
+
+    pub fn spawn_add(&mut self, archive: PathBuf, sources: Vec<PathBuf>, opts: AddOptions) {
+        let Some(_seven) = self.seven.clone() else {
+            self.message("Lnzip", "未找到 7z 命令。");
+            return;
+        };
+        let total: u64 = sources.iter().map(|s| dir_bytes(s)).sum();
+        let label = archive
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        self.spawn_task(
+            TaskKind::Add,
+            label,
+            total,
+            PostAction::RefreshList,
+            Vec::new(),
+            Some(archive.clone()),
+            None,
+            move |seven: SevenZip, cancel: Arc<AtomicBool>, tx: Sender<TaskEvent>| {
+                let cb_tx = tx.clone();
+                let r = seven.add(&archive, &sources, &opts, &cancel, |e| match e {
+                    Event::Percent(p) => {
+                        let _ = cb_tx.send(TaskEvent::Percent(p));
+                    }
+                    Event::Item(i) => {
+                        let _ = cb_tx.send(TaskEvent::Item(i));
+                    }
+                    Event::Log(l) => {
+                        let _ = cb_tx.send(TaskEvent::Log(l));
+                    }
+                });
+                let _ = tx.send(TaskEvent::Done(r.map_err(|e| e.to_string())));
+            },
+        );
+    }
+
+    pub fn spawn_test(&mut self, archive: PathBuf, pw: Option<String>) {
+        let Some(_seven) = self.seven.clone() else { return };
+        let total = std::fs::metadata(&archive).map(|m| m.len()).unwrap_or(0);
+        let label = archive
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        self.spawn_task(
+            TaskKind::Test,
+            label,
+            total,
+            PostAction::None,
+            Vec::new(),
+            Some(archive.clone()),
+            None,
+            move |seven: SevenZip, cancel: Arc<AtomicBool>, tx: Sender<TaskEvent>| {
+                let cb_tx = tx.clone();
+                let r = seven.test(&archive, pw.as_deref(), &cancel, |e| match e {
+                    Event::Percent(p) => {
+                        let _ = cb_tx.send(TaskEvent::Percent(p));
+                    }
+                    Event::Item(i) => {
+                        let _ = cb_tx.send(TaskEvent::Item(i));
+                    }
+                    Event::Log(l) => {
+                        let _ = cb_tx.send(TaskEvent::Log(l));
+                    }
+                });
+                let _ = tx.send(TaskEvent::Done(r.map_err(|e| e.to_string())));
+            },
+        );
+    }
+
+    pub fn spawn_delete(&mut self, archive: PathBuf, names: Vec<String>, pw: Option<String>) {
+        let Some(_seven) = self.seven.clone() else { return };
+        let label = archive
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        self.spawn_task(
+            TaskKind::Delete,
+            label,
+            0,
+            PostAction::RefreshList,
+            Vec::new(),
+            Some(archive.clone()),
+            None,
+            move |seven: SevenZip, cancel: Arc<AtomicBool>, tx: Sender<TaskEvent>| {
+                let cb_tx = tx.clone();
+                let r = seven.delete(&archive, &names, pw.as_deref(), &cancel, |e| match e {
+                    Event::Percent(p) => {
+                        let _ = cb_tx.send(TaskEvent::Percent(p));
+                    }
+                    Event::Item(i) => {
+                        let _ = cb_tx.send(TaskEvent::Item(i));
+                    }
+                    Event::Log(l) => {
+                        let _ = cb_tx.send(TaskEvent::Log(l));
+                    }
+                });
+                let _ = tx.send(TaskEvent::Done(r.map_err(|e| e.to_string())));
+            },
+        );
+    }
+
+    /// 通用任务派发
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_task<F>(
+        &mut self,
+        kind: TaskKind,
+        target: String,
+        total_hint: u64,
+        post: PostAction,
+        pw_candidates: Vec<String>,
+        archive_path: Option<PathBuf>,
+        out_dir: Option<PathBuf>,
+        f: F,
+    ) where
+        F: FnOnce(SevenZip, Arc<AtomicBool>, Sender<TaskEvent>) + Send + 'static,
+    {
+        let Some(seven) = self.seven.clone() else {
+            self.message("Lnzip", "未找到 7z 命令。");
+            return;
+        };
+        let (tx, rx): (Sender<TaskEvent>, Receiver<TaskEvent>) = channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel2 = cancel.clone();
+        std::thread::spawn(move || {
+            f(seven, cancel2, tx);
+        });
+        self.task = Some(Task {
+            kind,
+            title: kind.title().to_string(),
+            target,
+            pct: 0,
+            item: String::new(),
+            log: Vec::new(),
+            cancel,
+            rx,
+            started: std::time::Instant::now(),
+            finished: None,
+            post,
+            pw_candidates,
+            archive_path,
+            backgrounded: false,
+            total_hint,
+            used_password: None,
+            out_dir,
+            list_result: None,
+        });
+    }
+
+    // ---------------------------------------------------------------
+    // 任务轮询
+    // ---------------------------------------------------------------
+
+    pub fn poll_task(&mut self, ctx: &egui::Context) {
+        let Some(task) = &mut self.task else { return };
+        let mut done: Option<Result<i32, String>> = None;
+        loop {
+            match task.rx.try_recv() {
+                Ok(TaskEvent::Percent(p)) => {
+                    task.pct = p;
+                }
+                Ok(TaskEvent::Item(i)) => {
+                    task.item = i;
+                }
+                Ok(TaskEvent::Log(l)) => {
+                    task.log.push(l);
+                    if task.log.len() > 200 {
+                        task.log.remove(0);
+                    }
+                }
+                Ok(TaskEvent::Listing(p, listing, pw)) => {
+                    task.list_result = Some((p, listing, pw));
+                }
+                Ok(TaskEvent::Done(r)) => {
+                    done = Some(r);
+                    break;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    done = Some(Err("任务异常终止".into()));
+                    break;
+                }
+            }
+        }
+        if let Some(r) = done {
+            task.finished = Some(r);
+        }
+        if self.task.as_ref().map(|t| t.finished.is_some()).unwrap_or(false) {
+            self.finish_task(ctx);
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(50));
+    }
+
+    fn finish_task(&mut self, _ctx: &egui::Context) {
+        let Some(task) = self.task.take() else { return };
+        let finished = task.finished.clone().unwrap_or(Ok(0));
+        let post = task.post.clone();
+        let kind = task.kind;
+        let log = task.log.join("\n");
+        let archive_path = task.archive_path.clone();
+        let candidates = task.pw_candidates.clone();
+        let out_dir = task.out_dir.clone();
+        let used_password = task.used_password.clone();
+        let list_result = task.list_result.clone();
+
+        match finished {
+            Ok(code) if code <= 1 => match kind {
+                TaskKind::List => {
+                    if let Some((path, listing, pw)) = list_result {
+                        if pw.is_some() {
+                            self.msg = "密码正确，已解锁压缩文件".to_string();
+                        }
+                        let view = ArchiveView {
+                            path,
+                            info: listing.info,
+                            entries: listing.entries,
+                            prefix: String::new(),
+                        };
+                        self.push_recent(view.path.clone());
+                        self.archive = Some(view);
+                        self.rows = self.archive.as_ref().map(|a| a.rows()).unwrap_or_default();
+                        self.sort_rows();
+                        self.list.sel.clear();
+                        self.list.focus = 0;
+                        self.list.scroll = 0.0;
+                        self.msg = if code == 1 { "完成，但有警告".to_string() } else { String::new() };
+                    } else {
+                        self.msg = "列举失败".to_string();
+                    }
+                }
+                TaskKind::Add => {
+                    self.msg = "压缩完成".to_string();
+                    let _ = used_password;
+                    // WinRAR 创建完成后在列表中选中新档案，而不是直接打开它
+                    self.reload();
+                    if let Some(ap) = &archive_path {
+                        if ap.parent() == Some(self.cwd.as_path()) {
+                            if let Some(name) = ap.file_name() {
+                                let name = name.to_string_lossy().to_string();
+                                if let Some(i) = self.rows.iter().position(|r| r.name == name) {
+                                    self.list.sel.clear();
+                                    self.list.sel.insert(i);
+                                    self.list.focus = i;
+                                }
+                            }
+                        }
+                    }
+                }
+                TaskKind::Extract => {
+                    self.msg = "解压完成".to_string();
+                    if let Some(d) = out_dir {
+                        sys::open_with_system(&d);
+                    }
+                }
+                TaskKind::Test => {
+                    self.msg = "测试完成，压缩文件没有错误".to_string();
+                    self.message("测试", "测试完成，没有发现错误。");
+                }
+                TaskKind::Delete => {
+                    self.msg = "删除完成".to_string();
+                    if self.archive.is_some() {
+                        if let Some(ap) = archive_path {
+                            let c = self.pw.candidates(&ap, false);
+                            self.start_list_archive(ap, c);
+                        }
+                    } else {
+                        self.reload();
+                    }
+                }
+            },
+            Ok(_code) => {
+                self.msg = "操作失败".to_string();
+                self.message("Lnzip", &format!("7z 返回错误：\n{log}"));
+            }
+            Err(e) => {
+                if looks_like_password_error(&e) {
+                    // 密码问题：弹出输入密码（带上重试目标）
+                    if let Some(ap) = archive_path {
+                        let retry = match kind {
+                            TaskKind::List => Some(crate::dialogs_password::Retry::List(ap.clone())),
+                            TaskKind::Test => Some(crate::dialogs_password::Retry::Test(ap.clone())),
+                            TaskKind::Extract => out_dir.clone().map(|dest| {
+                                crate::dialogs_password::Retry::Extract {
+                                    archive: ap.clone(),
+                                    dest,
+                                    names: Vec::new(),
+                                    opts: ExtractOptions {
+                                        password: None,
+                                        ..Default::default()
+                                    },
+                                }
+                            }),
+                            _ => None,
+                        };
+                        let _ = candidates;
+                        self.push_dialog(Dialog::EnterPassword(Box::new(
+                            crate::dialogs_password::EnterPassword::new(ap, retry, Some("指定的密码不正确".into())),
+                        )));
+                        self.msg = "需要密码".to_string();
+                    } else {
+                        self.message("Lnzip", &e);
+                    }
+                } else if e == "已取消" {
+                    self.msg = "操作已取消".to_string();
+                } else {
+                    self.message("Lnzip", &format!("操作失败：{e}"));
+                }
+            }
+        }
+        match post {
+            PostAction::RefreshList => {}
+            PostAction::OpenDir(d) => {
+                let _ = d;
+            }
+            _ => {}
+        }
+    }
+
+    pub fn push_recent(&mut self, p: PathBuf) {
+        self.recent.retain(|x| x != &p);
+        self.recent.insert(0, p);
+        if self.recent.len() > 12 {
+            self.recent.truncate(12);
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // 菜单 / 工具栏分发
+    // ---------------------------------------------------------------
+
+    pub fn on_act(&mut self, act: Act) {
+        match act {
+            Act::OpenArchive => {
+                if let Some(p) = sys::pick_file("打开压缩文件", &self.cwd) {
+                    self.open_archive(p);
+                }
+            }
+            Act::OpenInFolder => {
+                let dir = self.cwd.clone();
+                sys::open_with_system(&dir);
+            }
+            Act::Recent(i) => {
+                if let Some(p) = self.recent.get(i).cloned() {
+                    self.open_archive(p);
+                }
+            }
+            Act::Info | Act::ShowInfo => self.open_info(),
+            Act::SetPassword => self.open_set_password(),
+            Act::PasswordManager => self.open_password_manager(),
+            Act::Quit => {
+                self.settings.cols = self.list.cols;
+                self.settings.view = self.list.view;
+                self.settings.save(&sys::config_path());
+                self.pw.save();
+                std::process::exit(0);
+            }
+            Act::SelectAll => {
+                self.list.sel = (0..self.rows.len()).collect();
+            }
+            Act::SelectAllFiles => {
+                self.list.sel = self
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, r)| !r.is_dir)
+                    .map(|(i, _)| i)
+                    .collect();
+            }
+            Act::DeselectAll => self.list.sel.clear(),
+            Act::InvertSelection => {
+                let all: std::collections::BTreeSet<usize> = (0..self.rows.len()).collect();
+                self.list.sel = all.difference(&self.list.sel).copied().collect();
+            }
+            Act::Find => {
+                self.push_dialog(Dialog::Find(Box::new(crate::dialogs_misc::FindDialog::new())));
+            }
+            Act::ToggleToolbar => self.settings.show_toolbar = !self.settings.show_toolbar,
+            Act::ToggleStatusbar => self.settings.show_statusbar = !self.settings.show_statusbar,
+            Act::ViewModeUi(m) => {
+                self.list.view = m;
+                self.settings.view = m;
+                self.list.scroll = 0.0;
+            }
+            Act::GroupByType => self.settings.group_by_type = !self.settings.group_by_type,
+            Act::DirsFirst => {
+                self.settings.dirs_first = !self.settings.dirs_first;
+                self.sort_rows();
+            }
+            Act::Refresh => self.reload(),
+            Act::SelectColumns => self.msg = "选择列：使用表头拖拽调整宽度".to_string(),
+            Act::Wizard | Act::TbWizard => self.open_add_dialog(true),
+            Act::Repair | Act::TbRepair => {
+                self.message("修复档案", "7z 不提供档案修复功能。\n（WinRAR 的修复仅适用于 RAR 格式）");
+            }
+            Act::ToSfx | Act::TbSfx => self.convert_to_sfx(),
+            Act::TestArchive | Act::TbTest => {
+                if let Some(ar) = &self.archive {
+                    let p = ar.path.clone();
+                    let pw = self.pw.session.clone();
+                    self.spawn_test(p, pw);
+                } else if let Some(row) = self.selected_rows().first() {
+                    if lnzip_ui::icons::looks_like_archive(&row.name) {
+                        let p = row.path.clone();
+                        let pw = self.pw.session.clone();
+                        self.spawn_test(p, pw);
+                    }
+                }
+            }
+            Act::Report | Act::Benchmark | Act::Help | Act::AddFavorite | Act::OrganizeFavorites => {
+                self.msg = "该功能在本版本中未实现".to_string();
+            }
+            Act::Options => {
+                self.push_dialog(Dialog::Options(Box::new(crate::dialogs_misc::OptionsDialog::new(
+                    &self.settings,
+                    &self.seven_note,
+                ))));
+            }
+            Act::SaveCurrentDir => {
+                self.settings.save(&sys::config_path());
+                self.msg = format!("已保存当前文件夹：{}", self.cwd.display());
+            }
+            Act::About => self.push_dialog(Dialog::About),
+            Act::TbAdd => self.open_add_dialog(false),
+            Act::TbExtract => self.open_extract_dialog(),
+            Act::TbView => {
+                if let Some(i) = self.list.sel.iter().next().copied() {
+                    self.open_row(i);
+                }
+            }
+            Act::TbDelete => self.delete_selected(),
+            Act::TbFind => self.push_dialog(Dialog::Find(Box::new(crate::dialogs_misc::FindDialog::new()))),
+            Act::TbInfo => self.open_info(),
+            Act::TbEstimate => {
+                self.msg = "估计：请先在压缩对话框中选择文件".to_string();
+            }
+            Act::TbVirus | Act::TbComment | Act::TbProtect => {
+                self.msg = "该功能需要 Windows 组件或在 7z 中不可用".to_string();
+            }
+            Act::Up => self.go_up(),
+            Act::OpenSelected => {
+                if let Some(i) = self.list.sel.iter().next().copied() {
+                    self.open_row(i);
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // 具体对话框入口
+    // ---------------------------------------------------------------
+
+    pub fn open_info(&mut self) {
+        let d = crate::dialogs_misc::InfoDialog::build(self);
+        self.push_dialog(Dialog::Info(Box::new(d)));
+    }
+
+    pub fn open_set_password(&mut self) {
+        let cur = self.pw.session.clone();
+        self.push_dialog(Dialog::SetPassword(Box::new(crate::dialogs_password::SetPassword::new(cur))));
+    }
+
+    pub fn open_password_manager(&mut self) {
+        self.push_dialog(Dialog::PasswordManager(Box::new(
+            crate::dialogs_password::ManagerDialog::new(),
+        )));
+    }
+
+    pub fn open_add_dialog(&mut self, wizard: bool) {
+        if self.rows.is_empty() {
+            self.msg = "没有可压缩的对象".to_string();
+            return;
+        }
+        let d = crate::dialogs_add::AddDialog::build(self, wizard);
+        self.push_dialog(Dialog::Add(Box::new(d)));
+    }
+
+    pub fn open_extract_dialog(&mut self) {
+        if self.archive.is_none() {
+            // 未打开档案时，对选中的压缩文件直接给解压对话框
+            let Some(row) = self.selected_rows().first().cloned() else {
+                self.msg = "请先选择压缩文件".to_string();
+                return;
+            };
+            if !lnzip_ui::icons::looks_like_archive(&row.name) {
+                self.msg = "所选对象不是压缩文件".to_string();
+                return;
+            }
+        }
+        let d = crate::dialogs_extract::ExtractDialog::build(self);
+        self.push_dialog(Dialog::Extract(Box::new(d)));
+    }
+
+    pub fn delete_selected(&mut self) {
+        let rows = self.selected_rows();
+        if rows.is_empty() {
+            self.msg = "没有选中对象".to_string();
+            return;
+        }
+        let names: Vec<String> = rows.iter().map(|r| r.name.clone()).collect();
+        let text = if names.len() == 1 {
+            format!("确定要删除 {} 吗？", names[0])
+        } else {
+            format!("确定要删除这 {} 个对象吗？", names.len())
+        };
+        if self.settings.confirm_delete {
+            let msg = crate::dialogs_misc::MessageBox::confirm(
+                "删除",
+                &text,
+                crate::dialogs_misc::MsgKind::ConfirmDelete,
+            );
+            self.push_dialog(Dialog::Message(Box::new(msg)));
+            return;
+        }
+        self.confirm_delete();
+    }
+
+    pub fn confirm_delete(&mut self) {
+        let rows = self.selected_rows();
+        if rows.is_empty() {
+            return;
+        }
+        if let Some(ar) = &self.archive {
+            let archive = ar.path.clone();
+            let names: Vec<String> = rows.iter().map(|r| r.entry.clone()).collect();
+            let pw = self.pw.session.clone();
+            self.spawn_delete(archive, names, pw);
+            return;
+        }
+        let mut err = 0;
+        for r in &rows {
+            let res = if r.is_dir {
+                std::fs::remove_dir_all(&r.path)
+            } else {
+                std::fs::remove_file(&r.path)
+            };
+            if res.is_err() {
+                err += 1;
+            }
+        }
+        self.msg = if err == 0 {
+            format!("已删除 {} 个对象", rows.len())
+        } else {
+            format!("{err} 个对象删除失败")
+        };
+        self.reload();
+    }
+
+    pub fn convert_to_sfx(&mut self) {
+        let Some(seven) = &self.seven else { return };
+        let Some(module) = seven.sfx_module() else {
+            self.message("自解压", "未找到 7z 的自解压模块（7zCon.sfx）。");
+            return;
+        };
+        let rows = self.selected_rows();
+        let src: Vec<PathBuf> = if self.archive.is_some() {
+            vec![]
+        } else {
+            rows.iter().map(|r| r.path.clone()).collect()
+        };
+        if src.is_empty() {
+            self.msg = "请先选择要转换为自解压格式的文件".to_string();
+            return;
+        }
+        let name = src[0]
+            .file_name()
+            .map(|s| format!("{}.exe", s.to_string_lossy()))
+            .unwrap_or_else(|| "archive.exe".into());
+        let target = self.cwd.join(name);
+        let mut opts = AddOptions::default();
+        opts.sfx = Some(module);
+        opts.format = "7z".into();
+        self.spawn_add(target, src, opts);
+    }
+}
+
+pub fn looks_like_password_error(s: &str) -> bool {
+    let l = s.to_lowercase();
+    l.contains("wrong password")
+        || l.contains("cannot open encrypted archive")
+        || l.contains("can not open encrypted archive")
+        || l.contains("password is incorrect")
+        || l.contains("data error in encrypted file")
+        || l.contains("密码")
+}
+
+fn dir_bytes(p: &Path) -> u64 {
+    let md = match std::fs::metadata(p) {
+        Ok(m) => m,
+        Err(_) => return 0,
+    };
+    if md.is_file() {
+        return md.len();
+    }
+    let mut total = 0;
+    if let Ok(rd) = std::fs::read_dir(p) {
+        for e in rd.flatten() {
+            total += dir_bytes(&e.path());
+        }
+    }
+    total
+}
+
+fn free_space(dir: &Path) -> Option<u64> {
+    let out = std::process::Command::new("df")
+        .arg("-B1")
+        .arg("--output=avail")
+        .arg(dir)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.lines().nth(1).and_then(|l| l.trim().parse::<u64>().ok())
+}

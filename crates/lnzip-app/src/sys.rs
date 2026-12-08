@@ -1,0 +1,341 @@
+//! 平台适配：配置路径、目录列举、时间格式化、外部文件对话框、打开文件。
+
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::UNIX_EPOCH;
+
+use lnzip_core::model::{attrs_dos, format_modified, kind_label};
+use lnzip_ui::listview::ViewMode;
+
+use crate::state::{Row, Settings};
+
+// ---------------------------------------------------------------------------
+// 路径
+// ---------------------------------------------------------------------------
+
+pub fn home() -> PathBuf {
+    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
+}
+
+pub fn config_dir() -> PathBuf {
+    if let Some(x) = std::env::var_os("XDG_CONFIG_HOME") {
+        let p = PathBuf::from(x);
+        if !p.as_os_str().is_empty() {
+            return p.join("lnzip");
+        }
+    }
+    home().join(".config/lnzip")
+}
+
+pub fn config_path() -> PathBuf {
+    config_dir().join("lnzip.ini")
+}
+
+pub fn default_start_dir() -> PathBuf {
+    home()
+}
+
+
+// ---------------------------------------------------------------------------
+// 时间
+// ---------------------------------------------------------------------------
+
+fn tz_offset() -> i64 {
+    static OFF: OnceLock<i64> = OnceLock::new();
+    *OFF.get_or_init(|| {
+        // 一次性读取本机时区偏移（%z 形如 +0800）
+        let out = std::process::Command::new("date").arg("+%z").output();
+        let Ok(o) = out else { return 0 };
+        let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        let b = s.as_bytes();
+        if b.len() < 5 {
+            return 0;
+        }
+        let sign = if b[0] == b'-' { -1 } else { 1 };
+        let h: i64 = s[1..3].parse().unwrap_or(0);
+        let m: i64 = s[3..5].parse().unwrap_or(0);
+        sign * (h * 3600 + m * 60)
+    })
+}
+
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = (z - era * 146097) as i64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// 本地时间 `YYYY-MM-DD HH:MM`（与 7z 列出的时间同一显示口径）
+pub fn epoch_to_local(secs: i64) -> String {
+    let t = secs + tz_offset();
+    let days = t.div_euclid(86400);
+    let rem = t.rem_euclid(86400);
+    let (y, m, d) = civil_from_days(days);
+    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", rem / 3600, (rem % 3600) / 60)
+}
+
+pub fn mtime_string(md: &std::fs::Metadata) -> String {
+    match md.modified() {
+        Ok(t) => match t.duration_since(UNIX_EPOCH) {
+            Ok(d) => epoch_to_local(d.as_secs() as i64),
+            Err(_) => String::new(),
+        },
+        Err(_) => String::new(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 文件系统列举
+// ---------------------------------------------------------------------------
+
+/// 读目录 → 行（不含排序）。返回 (行, 错误消息)。
+pub fn fs_rows(dir: &Path) -> (Vec<Row>, Option<String>) {
+    let rd = match std::fs::read_dir(dir) {
+        Ok(r) => r,
+        Err(e) => return (Vec::new(), Some(format!("无法读取文件夹：{e}"))),
+    };
+    let mut rows = Vec::new();
+    for ent in rd.flatten() {
+        let name = ent.file_name().to_string_lossy().to_string();
+        let path = ent.path();
+        let md = match std::fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        let is_dir = md.is_dir();
+        let is_link = md.file_type().is_symlink();
+        let readonly = md.permissions().readonly();
+        let hidden = name.starts_with('.');
+        rows.push(Row {
+            name: name.clone(),
+            path: path.clone(),
+            entry: String::new(),
+            is_dir,
+            size: if is_dir { 0 } else { md.len() },
+            size_known: !is_dir,
+            packed: 0,
+            packed_known: false,
+            kind: if is_link {
+                "快捷方式".to_string()
+            } else {
+                kind_label(&name, is_dir, false)
+            },
+            modified: format_modified(&mtime_string(&md)),
+            crc: String::new(),
+            attrs: attrs_dos(is_dir, readonly, hidden, false, true),
+        });
+    }
+    (rows, None)
+}
+
+
+// ---------------------------------------------------------------------------
+// 外部文件对话框（zenity，缺失时返回 None 由调用方降级）
+// ---------------------------------------------------------------------------
+
+fn have_zenity() -> bool {
+    static HAS: OnceLock<bool> = OnceLock::new();
+    *HAS.get_or_init(|| {
+        std::process::Command::new("sh")
+            .arg("-c")
+            .arg("command -v zenity")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    })
+}
+
+fn run_zenity(args: &[&str]) -> Option<PathBuf> {
+    if !have_zenity() {
+        return None;
+    }
+    let out = std::process::Command::new("zenity")
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if s.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(s))
+    }
+}
+
+pub fn pick_file(title: &str, start: &Path) -> Option<PathBuf> {
+    run_zenity(&[
+        "--file-selection",
+        "--title",
+        title,
+        "--filename",
+        &format!("{}/", start.display()),
+    ])
+}
+
+pub fn pick_save_file(title: &str, start: &Path, name: &str) -> Option<PathBuf> {
+    run_zenity(&[
+        "--file-selection",
+        "--save",
+        "--confirm-overwrite",
+        "--title",
+        title,
+        "--filename",
+        &format!("{}/{name}", start.display()),
+    ])
+}
+
+pub fn pick_dir(title: &str, start: &Path) -> Option<PathBuf> {
+    run_zenity(&[
+        "--file-selection",
+        "--directory",
+        "--title",
+        title,
+        "--filename",
+        &format!("{}/", start.display()),
+    ])
+}
+
+pub fn open_with_system(path: &Path) {
+    let _ = std::process::Command::new("xdg-open")
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+}
+
+// ---------------------------------------------------------------------------
+// 设置持久化（[Settings] 段，其它段原样保留）
+// ---------------------------------------------------------------------------
+
+impl Settings {
+    pub fn load(path: &Path) -> Self {
+        let mut s = Settings::default();
+        let Ok(text) = std::fs::read_to_string(path) else { return s };
+        let mut in_sec = false;
+        for line in text.lines() {
+            let l = line.trim();
+            if l.starts_with('[') {
+                in_sec = l.eq_ignore_ascii_case("[Settings]");
+                continue;
+            }
+            if !in_sec {
+                continue;
+            }
+            let Some((k, v)) = l.split_once('=') else { continue };
+            let (k, v) = (k.trim(), v.trim());
+            match k {
+                "format" => s.default_format = v.parse().unwrap_or(0),
+                "level" => s.default_level = v.parse().unwrap_or(3),
+                "view" => {
+                    s.view = match v {
+                        "list" => ViewMode::List,
+                        "icons" => ViewMode::Icons,
+                        _ => ViewMode::Details,
+                    }
+                }
+                "toolbar" => s.show_toolbar = v != "0",
+                "statusbar" => s.show_statusbar = v != "0",
+                "dirs_first" => s.dirs_first = v != "0",
+                "group_by_type" => s.group_by_type = v != "0",
+                "confirm_delete" => s.confirm_delete = v != "0",
+                "auto_try_passwords" => s.auto_try_passwords = v != "0",
+                "cols" => {
+                    let parts: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                    if parts.len() == 7 {
+                        for (i, p) in parts.iter().enumerate() {
+                            s.cols[i] = *p;
+                        }
+                    }
+                }
+                "win" => {
+                    let parts: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                    if parts.len() == 2 {
+                        s.win = [parts[0].max(640.0), parts[1].max(400.0)];
+                    }
+                }
+                _ => {}
+            }
+        }
+        s
+    }
+
+    pub fn save(&self, path: &Path) {
+        let existing = std::fs::read_to_string(path).unwrap_or_default();
+        let mut out = String::new();
+        let mut skipping = false;
+        for line in existing.lines() {
+            let t = line.trim();
+            if t.starts_with('[') {
+                skipping = t.eq_ignore_ascii_case("[Settings]");
+                if !skipping {
+                    out.push_str(line);
+                    out.push('\n');
+                }
+                continue;
+            }
+            if !skipping {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+        out.push_str("[Settings]\n");
+        out.push_str(&format!("format={}\n", self.default_format));
+        out.push_str(&format!("level={}\n", self.default_level));
+        out.push_str(&format!(
+            "view={}\n",
+            match self.view {
+                ViewMode::Details => "details",
+                ViewMode::List => "list",
+                ViewMode::Icons => "icons",
+            }
+        ));
+        out.push_str(&format!("toolbar={}\n", self.show_toolbar as u8));
+        out.push_str(&format!("statusbar={}\n", self.show_statusbar as u8));
+        out.push_str(&format!("dirs_first={}\n", self.dirs_first as u8));
+        out.push_str(&format!("group_by_type={}\n", self.group_by_type as u8));
+        out.push_str(&format!("confirm_delete={}\n", self.confirm_delete as u8));
+        out.push_str(&format!("auto_try_passwords={}\n", self.auto_try_passwords as u8));
+        out.push_str(&format!(
+            "cols={}\n",
+            self.cols.iter().map(|c| format!("{c:.0}")).collect::<Vec<_>>().join(",")
+        ));
+        out.push_str(&format!("win={:.0},{:.0}\n", self.win[0], self.win[1]));
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(path, out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn civil() {
+        // 1970-01-01
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        // 2000-02-29
+        assert_eq!(civil_from_days(11016), (2000, 2, 29));
+    }
+
+    #[test]
+    fn epoch_string_shape() {
+        let s = epoch_to_local(1_767_000_000);
+        assert_eq!(s.len(), 16, "{s}");
+        assert_eq!(&s[4..5], "-");
+        assert_eq!(&s[13..14], ":");
+    }
+}
