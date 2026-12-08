@@ -108,7 +108,8 @@ cd /tmp/rt && 7z a -r -- out.7z want   → 额外收入 sub1/want/、sub2/deep/w
 
 **更新开关合法位（逐个探测）**：字母 `p,q,r,x,y,z`，状态位 `p,q ∈ {0,1,3}`、`r ∈ {0,2,3}`、`x,y,z ∈ {0..3}`。
 违反则 exit 7 `incorrect update switch command`（例：`-up2q2r2x2y2z2` 因 `p2`/`q2` 非法）。
-本程序用到的四档：空 / `-up0q3r2x1y2z1` / `-up3q3r2x1y1z1` / `-up0q0r2x2y2z2`。
+本程序最终只用两档：空（添加并替换）/ `-up1q1r2x1y2z1`（添加并更新）。
+历史试过的 `-up0q3r2x1y2z1`、`-up3q3r2x1y1z1`、`-up0q0r2x2y2z2` 语法合法但语义不符（见下条）。
 
 **「不保留文件夹结构」不是开关而是命令**：`x -e` → exit 7 `Unknown switch: -e`；
 正确写法是 `7z e`（`e` 命令只解文件、扁平化）。

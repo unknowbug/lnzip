@@ -552,7 +552,8 @@ pub struct AddOptions {
     pub store_paths: bool,
     /// 工作目录：源路径按此目录相对化（决定归档内的目录结构）
     pub work_dir: Option<PathBuf>,
-    /// 更新方式 0=添加并替换 1=添加并更新 2=刷新 3=同步
+    /// 更新方式：0=添加并替换（无开关） 1=添加并更新（`-up1q1r2x1y2z1`）
+    /// 其余取值兜底取最后一档（WinRAR 的「刷新/同步」在 7z 上不可忠实实现）
     pub update: u8,
     /// 排除掩码（`-x!<mask>`）
     pub excludes: Vec<String>,
