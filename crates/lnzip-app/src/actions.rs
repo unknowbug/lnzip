@@ -630,6 +630,7 @@ impl App {
             pct: 0,
             item: String::new(),
             recent: Vec::new(),
+            renamed_retry: false,
             log: Vec::new(),
             cancel,
             rx,
@@ -885,9 +886,37 @@ impl App {
                 } else if log.contains("Is a directory")
                     || log.contains("already exists")
                     || log.contains("Cannot create")
+                    // 目标里同名目录非空时 7z 的真实报错是这一句（实测）
+                    || log.contains("Cannot delete output folder")
+                    || log.contains("Directory not empty")
                 {
-                    // 这里**只**陈述事实：某些条目因为磁盘上已有同名目录/文件而没能写出。
-                    // 不去推测"嵌套"之类的原因——档案结构本身是对的。
+                    // 「要写文件，但同名是目录」这种冲突 `-aoa` 解不了（EISDIR）。
+                    // 自动用 `-aou`（自动重命名）重解一次：冲突条目写成 `名字_1`，
+                    // 其余照常，不删用户任何东西。
+                    let already_renamed = self
+                        .task
+                        .as_ref()
+                        .map(|t| t.renamed_retry)
+                        .unwrap_or(false);
+                    if !already_renamed {
+                        if let Some(pe) = self.pending_extract.clone() {
+                            let mut opts2 = pe.opts.clone();
+                            opts2.overwrite = lnzip_core::seven::Overwrite::Rename;
+                            self.msg = "有条目与已有目录同名，改用自动重命名重解".to_string();
+                            self.spawn_extract_with(
+                                pe.archive.clone(),
+                                pe.dest.clone(),
+                                pe.names.clone(),
+                                opts2,
+                                pe.open_after,
+                                None,
+                            );
+                            if let Some(t) = &mut self.task {
+                                t.renamed_retry = true;
+                            }
+                            return;
+                        }
+                    }
                     self.msg = "部分条目未能解出".to_string();
                     let dest = self
                         .pending_extract
@@ -899,7 +928,8 @@ impl App {
                         &format!(
                             "有条目没能写出（磁盘上已有同名目录/文件挡住）：\n{}\n\n\
                              目标目录：{dest}\n\n\
-                             其余条目已正常解出。删掉挡路的那几个、或换一个目标目录再解一次即可。",
+                             其余条目已正常解出。这一类冲突 Linux 无法靠覆盖解决\
+                             （不能把目录变成文件），删掉挡路的那几个即可。",
                             log.lines().take(3).collect::<Vec<_>>().join("\n")
                         ),
                     );

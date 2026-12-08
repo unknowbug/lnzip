@@ -301,6 +301,8 @@ pub struct Task {
     pub target: String,
     pub pct: u32,
     pub item: String,
+    /// 是否已经因为「文件/目录同名冲突」用 -aou 重解过一次
+    pub renamed_retry: bool,
     /// 最近处理过的条目（黑区里滚动显示，最多保留 200 条）
     pub recent: Vec<String>,
     pub log: Vec<String>,
