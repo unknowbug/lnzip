@@ -122,6 +122,7 @@ LNZIP_DEBUG_KEYS=1 ./target/release/lnzip  # 打印按键事件
 | **ZIP 拼接自动修复**（视频/图片里塞的 ZIP、ZIP 后接垃圾） | ✅ 自动识别 + 生成修复副本后继续 | 自解析 EOCD/中央目录，见 `knowledge/discovered/zip-splice.md` |
 | **伪装包按内容识别**（.jpg/.png/.mp4 其实是 ZIP） | ✅ 双击/命令行都能直接打开 | `sys::is_archive_file()`：魔数 + `zipfix::analyze` |
 | **不支持的压缩方法诊断与救援** | ✅ 报出条目与方法号；未知方法按载荷魔数猜 zstd/xz/bzip2/gzip 并用系统工具解出 | `lnzip-core::zipmethod` |
+| **RAR 走 unrar** | ✅ 有 unrar 时 RAR 的列举/解压/测试全部交给它（7-Zip 不支持 RAR5 的 v6 方法） | `lnzip-core::rarfallback`；deb 中 unrar 为 Recommends |
 | 估计（对选中项按 4 档压缩方式各压一次到临时文件，报大小/压缩率/用时） | ✅ | 内部循环 `7z a -mx{0,1,5,9}`，结果表 + 「压缩…」直达添加对话框 |
 | 三种视图（详细信息 / 列表 / 大图标） | ✅ | — |
 | 列排序 / 拖宽 / 多选 / 键盘导航 | ✅ | — |
@@ -189,6 +190,7 @@ lnzip --extract-here 档案.zip   # 连面板都不弹：直接解到档案所�
 
 ## 已知边界
 
+- RAR 的**解压**依赖系统 `unrar`（7-Zip 26.02 解不了 RAR5 的 `v6` 方法）；没装时程序会提示 `sudo apt install unrar`。
 - RAR 的**创建**不可用（Linux 无授权 RAR 编码器）；RAR 读取由 7z 解码，按 7z 支持度决定。
 - 「修复」「注释」「扫描病毒」「保护」「基准测试」按 WinRAR 的置灰规则禁用。
 - 压缩后的 RAR 特有功能（恢复记录、锁定）不在 7z 能力内，故置灰。

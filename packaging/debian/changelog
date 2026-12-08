@@ -1,3 +1,12 @@
+lnzip (1.3.1-1) unstable; urgency=medium
+
+  * RAR 改走 unrar：7-Zip 26.02 不支持 RAR5 的 v6 压缩方法（RAR 7 引入），
+    系统里装了 unrar 时，打开/解压/测试 RAR 一律交给 unrar（含口令、进度）。
+    未装 unrar 时给出明确提示。deb 里 unrar 列为 Recommends。
+  * 伪装包诊断覆盖 RAR：报 `Unsupported Method` 时先判断是不是 RAR，再决定回退。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Tue, 09 Dec 2026 01:00:00 +0800
+
 lnzip (1.3.0-1) unstable; urgency=medium
 
   * 伪装包按**内容**识别：JPG/PNG/MP4 里藏的 ZIP 现在能直接双击打开

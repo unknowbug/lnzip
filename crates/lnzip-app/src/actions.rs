@@ -289,6 +289,27 @@ impl App {
         opts: ExtractOptions,
         open_after: bool,
     ) {
+        // RAR（尤其 RAR5 的 v6 方法）7-Zip 解不了，有 unrar 就直接用它
+        let tool = if lnzip_core::rarfallback::looks_like_rar(&archive)
+            && lnzip_core::rarfallback::locate().is_some()
+        {
+            Some("unrar")
+        } else {
+            None
+        };
+        self.spawn_extract_with(archive, dest, names, opts, open_after, tool);
+    }
+
+    /// `tool`: None = 7z；Some("unrar") = RAR 回退
+    pub fn spawn_extract_with(
+        &mut self,
+        archive: PathBuf,
+        dest: PathBuf,
+        names: Vec<String>,
+        opts: ExtractOptions,
+        open_after: bool,
+        tool: Option<&'static str>,
+    ) {
         let Some(_seven) = self.seven.clone() else {
             self.message("Lnzip", "未找到 7z 命令。");
             return;
@@ -319,6 +340,24 @@ impl App {
             if open_after { Some(dest.clone()) } else { None },
             move |seven: SevenZip, cancel: Arc<AtomicBool>, tx: Sender<TaskEvent>| {
                 let cb_tx = tx.clone();
+                let run = |e: Event| match e {
+                    Event::Percent(p) => {
+                        let _ = cb_tx.send(TaskEvent::Percent(p));
+                    }
+                    Event::Item(i) => {
+                        let _ = cb_tx.send(TaskEvent::Item(i));
+                    }
+                    Event::Log(l) => {
+                        let _ = cb_tx.send(TaskEvent::Log(l));
+                    }
+                };
+                if tool == Some("unrar") {
+                    let r = lnzip_core::rarfallback::extract(
+                        &archive2, &dest2, &names, opts.password.as_deref(), &cancel, run,
+                    );
+                    let _ = tx.send(TaskEvent::Done(r.map_err(|e| e.to_string())));
+                    return;
+                }
                 let r = seven.extract(&archive2, &dest2, &names, &opts, &cancel, |e| match e {
                     Event::Percent(p) => {
                         let _ = cb_tx.send(TaskEvent::Percent(p));
@@ -333,6 +372,9 @@ impl App {
                 let _ = tx.send(TaskEvent::Done(r.map_err(|e| e.to_string())));
             },
         );
+        if let Some(t) = &mut self.task {
+            t.ext_tool = tool.map(|s| s.to_string());
+        }
     }
 
     pub fn spawn_add(&mut self, archive: PathBuf, sources: Vec<PathBuf>, opts: AddOptions) {
@@ -379,13 +421,12 @@ impl App {
                 let _ = tx.send(TaskEvent::Done(r.map_err(|e| e.to_string())));
             },
         );
-        if let Some(t) = &mut self.task {
-            t.add_post = post;
-        }
     }
 
     pub fn spawn_test(&mut self, archive: PathBuf, pw: Option<String>) {
-        let Some(_seven) = self.seven.clone() else { return };
+        let Some(seven) = self.seven.clone() else { return };
+        let use_unrar = lnzip_core::rarfallback::looks_like_rar(&archive)
+            && lnzip_core::rarfallback::locate().is_some();
         let total = std::fs::metadata(&archive).map(|m| m.len()).unwrap_or(0);
         let label = archive
             .file_name()
@@ -401,6 +442,21 @@ impl App {
             None,
             move |seven: SevenZip, cancel: Arc<AtomicBool>, tx: Sender<TaskEvent>| {
                 let cb_tx = tx.clone();
+                if use_unrar {
+                    let r = lnzip_core::rarfallback::test(&archive, pw.as_deref(), &cancel, |e| match e {
+                        Event::Percent(p) => {
+                            let _ = cb_tx.send(TaskEvent::Percent(p));
+                        }
+                        Event::Item(i) => {
+                            let _ = cb_tx.send(TaskEvent::Item(i));
+                        }
+                        Event::Log(l) => {
+                            let _ = cb_tx.send(TaskEvent::Log(l));
+                        }
+                    });
+                    let _ = tx.send(TaskEvent::Done(r.map_err(|e| e.to_string())));
+                    return;
+                }
                 let r = seven.test(&archive, pw.as_deref(), &cancel, |e| match e {
                     Event::Percent(p) => {
                         let _ = cb_tx.send(TaskEvent::Percent(p));
@@ -498,6 +554,7 @@ impl App {
             add_post: AddPost::default(),
             estimate: None,
             zipfix_out: None,
+            ext_tool: None,
         });
     }
 
@@ -844,6 +901,37 @@ impl App {
             self.message("Lnzip", &format!("7z 返回错误：\n{log}"));
             return;
         };
+        // RAR（尤其 RAR5 的 v6 方法）7-Zip 解不了，但 unrar 能 —— 直接换后端重试
+        if lnzip_core::rarfallback::looks_like_rar(&ar) {
+            if let Some(tool) = lnzip_core::rarfallback::locate() {
+                let pe = self.pending_extract.clone();
+                if let Some(pe) = pe {
+                    self.msg = "7-Zip 不支持该 RAR 方法，改用 unrar 解压".to_string();
+                    let _ = tool;
+                    self.spawn_extract_with(
+                        pe.archive.clone(),
+                        pe.dest.clone(),
+                        pe.names.clone(),
+                        pe.opts.clone(),
+                        pe.open_after,
+                        Some("unrar"),
+                    );
+                    return;
+                }
+            } else {
+                self.msg = "需要 unrar 才能解这个 RAR".to_string();
+                self.message(
+                    "Lnzip",
+                    &format!(
+                        "这个 RAR 用了 7-Zip 不支持的压缩方法（常见于 RAR 7 的 v6 方法）：\n{}\n\n\
+                         7-Zip 26.02 无解。安装 unrar 后重试即可（Lnzip 会自动调用它）：\n\
+                         \n    sudo apt install unrar\n",
+                        log.lines().take(4).collect::<Vec<_>>().join("\n")
+                    ),
+                );
+                return;
+            }
+        }
         let list = lnzip_core::zipmethod::unsupported(&ar).unwrap_or_default();
         if list.is_empty() {
             // 不是可解析的 ZIP（RAR/7z 里的私有方法等）：给通用提示
@@ -1313,6 +1401,9 @@ impl App {
 }
 
 pub fn looks_like_password_error(s: &str) -> bool {
+    if lnzip_core::rarfallback::looks_like_password_error(s) {
+        return true;
+    }
     let l = s.to_lowercase();
     l.contains("wrong password")
         || l.contains("cannot open encrypted archive")

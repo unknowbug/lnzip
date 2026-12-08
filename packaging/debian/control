@@ -6,7 +6,7 @@ Architecture: amd64
 Maintainer: unknowbug <unknowbug@users.noreply.github.com>
 Homepage: https://github.com/unknowbug/lnzip
 Depends: libc6, libgcc-s1, libgl1, libx11-6, libxkbcommon0, fonts-noto-cjk | fonts-wqy-microhei | fonts-wqy-zenhei, 7zip | p7zip-full
-Recommends: zenity, xdg-utils, desktop-file-utils
+Recommends: unrar, zenity, xdg-utils, desktop-file-utils
 Installed-Size: @INSTALLED_SIZE@
 Description: WinRAR 风格的归档管理器（7z 内核）
  Lnzip 是一个 Rust 编写的图形归档管理器：界面按 WinRAR 6.x 版面 1:1 复刻

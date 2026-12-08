@@ -327,6 +327,8 @@ pub struct Task {
     pub estimate: Option<(u64, Vec<EstimateRow>)>,
     /// ZIP 修复产物路径
     pub zipfix_out: Option<PathBuf>,
+    /// 解压用哪个后端：None = 7z，Some("unrar") = RAR 回退
+    pub ext_tool: Option<String>,
 }
 
 impl Task {
