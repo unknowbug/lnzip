@@ -27,6 +27,39 @@ pub fn config_dir() -> PathBuf {
     home().join(".config/lnzip")
 }
 
+/// 这个文件是不是档案——**看内容，不看扩展名**。
+///
+/// 伪装包（JPG/PNG/MP4 里塞 ZIP）扩展名是图片，WinRAR 也是按内容判定的。
+/// 判据：已知档案魔数，或 zipfix 能识别出「前缀 + ZIP」结构。
+pub fn is_archive_file(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    if lnzip_ui::icons::looks_like_archive(&path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()) {
+        return true;
+    }
+    // 魔数
+    let mut head = [0u8; 8];
+    if let Ok(mut f) = std::fs::File::open(path) {
+        use std::io::Read;
+        if f.read(&mut head).unwrap_or(0) >= 4 {
+            let magic_hit = head.starts_with(b"PK\x03\x04")
+                || head.starts_with(b"PK\x05\x06")
+                || head.starts_with(b"7z\xbc\xaf\x27\x1c")
+                || head.starts_with(b"Rar!")
+                || head.starts_with(&[0x1f, 0x8b])
+                || head.starts_with(b"BZh")
+                || head.starts_with(&[0xfd, b'7', b'z', b'X', b'Z'])
+                || head.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]);
+            if magic_hit {
+                return true;
+            }
+        }
+    }
+    // 前缀 + ZIP（伪装包最常见形态）
+    matches!(lnzip_core::zipfix::analyze(path), Ok(Some(_)))
+}
+
 /// ZIP 修复副本目录（缓存，可随时删）
 pub fn zipfix_cache_dir() -> PathBuf {
     if let Some(x) = std::env::var_os("XDG_CACHE_HOME") {

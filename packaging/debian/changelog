@@ -1,3 +1,14 @@
+lnzip (1.3.0-1) unstable; urgency=medium
+
+  * 伪装包按**内容**识别：JPG/PNG/MP4 里藏的 ZIP 现在能直接双击打开
+    （此前按扩展名判断，.jpg 一律当图片）。
+  * 新增「不支持的压缩方法」诊断与救援：解析 ZIP 中央目录，报出条目与方法号；
+    声明方法未知时按载荷魔数猜编解码器（zstd/xz/bzip2/gzip）并用系统工具解出。
+    实测：method=200 谎报 + zstd 载荷的条目可被正确救回。
+  * 修复 method/偏移解析在带前缀档案上的定位（沿用 zipfix 的前缀长度）。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Tue, 09 Dec 2026 00:10:00 +0800
+
 lnzip (1.2.8-1) unstable; urgency=medium
 
   * 仓库清理：历史中被误提交的整屏桌面截图（shots/）与本地绝对路径、

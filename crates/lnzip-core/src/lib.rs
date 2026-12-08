@@ -3,6 +3,7 @@
 pub mod model;
 pub mod seven;
 pub mod zipfix;
+pub mod zipmethod;
 
 pub use model::*;
 pub use seven::*;

@@ -78,7 +78,8 @@ fn main() -> eframe::Result<()> {
     for a in &args {
         let p = PathBuf::from(a);
         if p.is_file() {
-            if lnzip_ui::icons::looks_like_archive(a) {
+            // 按内容判定：伪装成 .jpg/.png 的 ZIP 也要能直接打开
+            if sys::is_archive_file(&p) {
                 open = Some(p.clone());
             }
             if let Some(parent) = p.parent() {

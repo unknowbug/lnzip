@@ -42,3 +42,17 @@ HEIC/AVIF、MZ（PE/SFX）、RAR、7z、gzip；认不出就回显首 4 字节十
 - 23 条 zipfix 单测（含相对/绝对/尾部三种形态、截断档案不误判、魔数识别）；
 - 真实样本：修复后 `7z l` 得 396 files / 44 folders，与原档中央目录一致；
 - 应用内：打开 → 自动修复 → 用修复副本列举/解压。
+
+## 追加：不支持的压缩方法（`Unsupported Method`）
+
+伪装包还有第二层坑：条目声明的方法号 7-Zip 不认识。
+
+| 观察 | 结论 |
+|---|---|
+| `7z i` 的 Codecs 段没有 Zstd | 但 ZIP 处理器**能**解 method=93（实测 CRC 正确时 `Everything is Ok`）→ 不要靠 codec 表推断 ZIP 能力 |
+| method=200（私有/未知） | `ERROR: Unsupported Method : <名字>`，退出码 2 |
+| 带 JPG 前缀时 | 中央目录偏移是**相对负载**的，直接按记录值读会读到垃圾 → 必须先加前缀长度 |
+
+救援策略（`lnzip-core::zipmethod`）：解析 CD 拿到条目 → 声明方法未知时读载荷前 6 字节
+按魔数猜（zstd `28 B5 2F FD` / xz `FD 37 7A 58 5A` / bzip2 `BZh` / gzip `1F 8B`）→
+用系统对应命令解流写盘。实测一个"method=200 但载荷是 zstd"的条目可正常救出。

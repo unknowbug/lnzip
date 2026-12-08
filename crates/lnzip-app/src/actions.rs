@@ -184,7 +184,7 @@ impl App {
         if row.is_dir {
             let p = row.path.clone();
             self.navigate_to(p);
-        } else if lnzip_ui::icons::looks_like_archive(&row.name) {
+        } else if crate::sys::is_archive_file(&row.path) {
             let p = row.path.clone();
             self.open_archive(p);
         } else {
@@ -716,6 +716,8 @@ impl App {
                 // 否则加密档案解压失败只会弹一句无用的 ERROR（实测踩到）。
                 if looks_like_password_error(&log) {
                     self.prompt_password(kind, archive_path.clone());
+                } else if log.contains("Unsupported Method") {
+                    self.handle_unsupported_method(archive_path.clone(), &log);
                 } else if lnzip_core::zipfix::looks_like_zip_error(&log)
                     && archive_path.is_some()
                     && self.try_zip_fix(kind, archive_path.clone(), &log)
@@ -834,6 +836,69 @@ impl App {
                 let _ = tx.send(TaskEvent::Done(Ok(0)));
             },
         );
+    }
+
+    /// 7-Zip 报 `Unsupported Method`：诊断方法号，对 Zstd/XZ 用系统工具救回来
+    pub fn handle_unsupported_method(&mut self, archive: Option<PathBuf>, log: &str) {
+        let Some(ar) = archive else {
+            self.message("Lnzip", &format!("7z 返回错误：\n{log}"));
+            return;
+        };
+        let list = lnzip_core::zipmethod::unsupported(&ar).unwrap_or_default();
+        if list.is_empty() {
+            // 不是可解析的 ZIP（RAR/7z 里的私有方法等）：给通用提示
+            self.msg = "档案中有 7-Zip 不支持的压缩方法".to_string();
+            self.message(
+                "Lnzip",
+                &format!(
+                    "7-Zip 无法解出其中的条目：\n{}\n\n\
+                     这一类条目通常用了 7-Zip 未内置的编解码器（例如 Zstd）。\
+                     若是 RAR，可试试更新的 7-Zip 或 unar/unrar。",
+                    log.lines().take(6).collect::<Vec<_>>().join("\n")
+                ),
+            );
+            return;
+        }
+        let dest = self
+            .pending_extract
+            .as_ref()
+            .map(|pe| pe.dest.clone())
+            .unwrap_or_else(|| self.cwd.clone());
+        let names: Vec<String> = list.iter().map(|e| e.name.clone()).collect();
+        let report = lnzip_core::zipmethod::rescue(&ar, &dest, &names).ok();
+
+        let mut lines: Vec<String> = vec![
+            format!("档案里有 {} 个条目用了 7-Zip 不支持的压缩方法：", list.len()),
+        ];
+        for e in list.iter().take(8) {
+            lines.push(format!("  {}  —  {}", e.name, lnzip_core::zipmethod::method_name(e.method)));
+        }
+        if list.len() > 8 {
+            lines.push(format!("  …另有 {} 个", list.len() - 8));
+        }
+        lines.push(String::new());
+        match report {
+            Some(r) if r.ok > 0 => {
+                lines.push(format!("已用系统工具救出 {} 个到：{}", r.ok, dest.display()));
+                for (n, why) in r.failed.iter().chain(r.skipped.iter()).take(5) {
+                    lines.push(format!("  未处理：{n} — {why}"));
+                }
+            }
+            Some(r) => {
+                lines.push("没能救出内容：".to_string());
+                for (n, why) in r.failed.iter().chain(r.skipped.iter()).take(5) {
+                    lines.push(format!("  {n} — {why}"));
+                }
+                lines.push(String::new());
+                lines.push("可安装对应工具后重试（Zstd 需要 zstd，XZ 需要 xz）；".to_string());
+                lines.push("未知/私有方法只能换用其它解压工具。".to_string());
+            }
+            None => {
+                lines.push("诊断失败，无法自动救援。".to_string());
+            }
+        }
+        self.msg = format!("有 {} 个条目 7-Zip 不支持", list.len());
+        self.message("Lnzip", &lines.join("\n"));
     }
 
     /// ZIP 拼接失败：派发「分析 + 生成修复副本」任务，成功后自动继续原动作。
