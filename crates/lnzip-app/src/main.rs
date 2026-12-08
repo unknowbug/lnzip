@@ -71,8 +71,10 @@ fn main() -> eframe::Result<()> {
     // 启动目录 / 启动档案
     let mut start_dir = sys::default_start_dir();
     let mut open: Option<PathBuf> = None;
-    // `--extract <档案>` / `-x <档案>`：直接弹解压对话框（供文件管理器右键调用）
+    // `--extract <档案>`：只弹一个小面板「解压路径和选项」（文件管理器右键用）
+    // `--extract-here <档案>`：连面板都不弹，直接解压到档案所在目录并显示进度
     let extract_mode = args.iter().any(|a| a == "--extract" || a == "-x");
+    let extract_here = args.iter().any(|a| a == "--extract-here");
     for a in &args {
         let p = PathBuf::from(a);
         if p.is_file() {
@@ -91,10 +93,12 @@ fn main() -> eframe::Result<()> {
     let saved = state::Settings::load(&sys::config_path());
     let inner = [saved.win[0], saved.win[1]];
 
+    let compact = extract_mode || extract_here;
+    let inner = if compact { [468.0f32, 430.0f32] } else { inner };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(inner)
-            .with_min_inner_size([660.0, 420.0])
+            .with_min_inner_size(if compact { [420.0, 200.0] } else { [660.0, 420.0] })
             .with_decorations(false)
             .with_resizable(true)
             .with_title("Lnzip"),
@@ -107,12 +111,23 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(move |cc| {
             let mut app = state::App::new(cc, seven.clone(), start_dir.clone());
-            if let Some(p) = open.clone() {
-                if extract_mode {
-                    app.open_extract_for(p);
-                } else {
-                    app.open_archive(p);
+            if extract_mode || extract_here {
+                app.compact = true;
+                if let Some(p) = open.clone() {
+                    if extract_here {
+                        // 直接开解压任务：目标=档案所在目录
+                        let dest = p
+                            .parent()
+                            .map(|d| d.to_path_buf())
+                            .unwrap_or_else(|| start_dir.clone());
+                        let opts = lnzip_core::seven::ExtractOptions::default();
+                        app.spawn_extract(p, dest, Vec::new(), opts, true);
+                    } else {
+                        app.open_extract_for(p);
+                    }
                 }
+            } else if let Some(p) = open.clone() {
+                app.open_archive(p);
             }
             Ok(Box::new(app) as Box<dyn eframe::App>)
         }),

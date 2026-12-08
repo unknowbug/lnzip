@@ -161,7 +161,15 @@ $ lnzip --zip-repair 01.zip            # 生成 01.fixed.zip
 ./scripts/install-desktop.sh      # 注册 lnzip --extract %f 到 ~/.local/share/applications
 ```
 之后在文件管理器里对 `.7z/.zip/.rar/.tar.*` 选「打开方式 → Lnzip 解压」，
-直接弹「解压路径和选项」；档案加密时再弹口令框（带历史下拉与密码管理入口）。
+**只弹一个 468×430 的小面板**（不拉起主界面）：
+
+```bash
+lnzip --extract 档案.zip        # 小面板：解压路径和选项（加密则叠一个口令框）
+lnzip --extract-here 档案.zip   # 连面板都不弹：直接解到档案所在目录，只剩进度条
+```
+完成后窗口自动关闭。
+
+![小面板解压](docs/screenshots/compact-extract.png)
 
 ## 快捷键
 

@@ -27,6 +27,35 @@ impl eframe::App for App {
         ui.painter()
             .rect_filled(full, egui::CornerRadius::ZERO, FACE);
 
+        if self.compact {
+            // 轻量模式：只显示一条标题与对话框本体（右键「解压」时不该弹整个主界面）
+            let cap = Rect::from_min_size(full.min, vec2(full.width(), TITLEBAR_H));
+            // 标题只写程序名：对话框自己已经有标题条，不重复
+            let title = match self.dialogs.last() {
+                Some(crate::state::Dialog::Extract(_)) => "Lnzip 解压".to_string(),
+                Some(_) => "Lnzip".to_string(),
+                None => "Lnzip".to_string(),
+            };
+            match w::caption(ui, cap, &title, None, true, false) {
+                w::CaptionHit::Close => self.close_compact(&ctx),
+                _ => {}
+            }
+            // 对话框在标题条以下居中
+            self.window_rect =
+                Rect::from_min_max(pos2(full.left(), full.top() + TITLEBAR_H), full.max);
+            self.draw_menu_popup(&ctx);
+            self.draw_dialogs(&ctx);
+            self.draw_progress(&ctx);
+            // 没有任务也没有对话框了就退出
+            if self.task.is_none() && self.dialogs.is_empty() && !self.clipboard.is_some() {
+                self.close_compact(&ctx);
+            }
+            if let Some(text) = self.clipboard.take() {
+                ctx.copy_text(text);
+            }
+            return;
+        }
+
         let mut acts: Vec<Act> = Vec::new();
         self.draw_main(ui, full, &mut acts);
         for a in acts {
@@ -143,6 +172,14 @@ impl App {
                 ],
             );
         }
+    }
+
+    /// 轻量模式收尾：直接关窗口（不写设置、不退出进程外的东西）
+    fn close_compact(&mut self, ctx: &egui::Context) {
+        if let Some(t) = &self.task {
+            t.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
     fn request_quit(&mut self) {
@@ -399,7 +436,7 @@ impl App {
         items.push((MenuItem::item("打开所在文件夹", ""), Some(Act::OpenInFolder)));
 
         let labels: Vec<MenuItem> = items.iter().map(|(m, _)| m.clone()).collect();
-        let geom = w::menu_geom_ui(ctx, &labels);
+        let geom = w::menu_geom_compact(ctx, &labels);
         let panel = Rect::from_min_size(pos, vec2(geom.width, geom.height));
         let hot = ctx.input(|i| i.pointer.hover_pos()).and_then(|hp| {
             if !panel.contains(hp) {
@@ -424,7 +461,7 @@ impl App {
                     Stroke::new(1.0, SHADOW),
                     StrokeKind::Inside,
                 );
-                picked = w::menu_popup_owned(ui, panel, &labels, hot);
+                picked = w::menu_popup_compact(ui, panel, &labels, hot);
             });
 
         if let Some(i) = picked {

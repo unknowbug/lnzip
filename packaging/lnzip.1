@@ -1,4 +1,4 @@
-.TH LNZIP 1 "2026-12-08" "lnzip 1.1.2" "User Commands"
+.TH LNZIP 1 "2026-12-08" "lnzip 1.2.0" "User Commands"
 .SH NAME
 lnzip \- WinRAR 风格归档管理器（7z 内核）
 .SH SYNOPSIS
@@ -23,6 +23,9 @@ lnzip \- WinRAR 风格归档管理器（7z 内核）
 .TP
 .I 路径
 启动目录；若给的是档案则直接打开并列举内容。
+.TP
+.B \-\-extract-here \fI档案\fR
+不弹对话框，直接把档案解压到它所在目录（只显示一个进度小窗），完成后退出。
 .TP
 .B \-\-extract, \-x
 把随后的档案直接当作「解压」目标，启动即弹「解压路径和选项」对话框；

@@ -468,6 +468,8 @@ pub struct App {
     pub pending_zip_action: Option<crate::state::ZipAction>,
     /// 修复说明，等下一次列表完成后写进状态栏（否则会被列表流程覆盖）
     pub zipfix_note: Option<String>,
+    /// 轻量模式：命令行 --extract / --extract-here 时只显示对话框，不画主界面
+    pub compact: bool,
     /// 二级弹出（最近档案 / 文件列表 / 查看）
     pub submenu: Option<(usize, Vec<(lnzip_ui::widgets::MenuItem, crate::menus::Act)>)>,
     pub dialogs: Vec<Dialog>,
@@ -516,6 +518,7 @@ impl App {
             clipboard: None,
             pending_zip_action: None,
             zipfix_note: None,
+            compact: false,
             submenu: None,
             dialogs: Vec::new(),
             task: None,

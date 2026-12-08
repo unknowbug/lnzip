@@ -363,6 +363,85 @@ pub fn menu_popup_owned(ui: &mut Ui, rect: Rect, items: &[MenuItem], hot: Option
     menu_popup(ui, rect, items, hot)
 }
 
+/// 无勾号场景的尺寸测量（左边距 6，不留勾号位）
+pub fn menu_geom_compact(ctx: &Context, items: &[MenuItem]) -> MenuGeom {
+    let measure = |text: &str| -> f32 {
+        ctx.fonts_mut(|f| f.layout_no_wrap(text.to_string(), font(), TEXT).size().x)
+    };
+    let mut w: f32 = 80.0;
+    let mut h: f32 = 4.0;
+    for it in items {
+        if it.sep_before {
+            h += 7.0;
+        }
+        if it.label.is_empty() {
+            continue;
+        }
+        h += MENU_POPUP_ITEM_H;
+        let aw = if it.accel.is_empty() { 0.0 } else { measure(&it.accel) + 24.0 };
+        w = w.max(measure(&it.label) + aw + 20.0);
+    }
+    MenuGeom { width: w, height: h }
+}
+
+/// 无勾号场景（口令下拉、右键菜单等）：文字贴左边，不留 22px 空档
+pub fn menu_popup_compact(ui: &mut Ui, rect: Rect, items: &[MenuItem], hot: Option<usize>) -> Option<usize> {
+    menu_popup_with(ui, rect, items, hot, 6.0)
+}
+
+/// 带左边距参数的菜单绘制：`gutter` 是留给勾号的宽度
+pub fn menu_popup_with(
+    ui: &mut Ui,
+    rect: Rect,
+    items: &[MenuItem],
+    hot: Option<usize>,
+    gutter: f32,
+) -> Option<usize> {
+    let p = ui.painter().with_clip_rect(rect);
+    let mut y = rect.top() + 2.0;
+    let mut clicked = None;
+    for (i, it) in items.iter().enumerate() {
+        if it.sep_before {
+            hline(&p, rect.left() + 4.0, rect.right() - 4.0, y + 3.0, SHADOW);
+            hline(&p, rect.left() + 4.0, rect.right() - 4.0, y + 4.0, HILIGHT);
+            y += 7.0;
+        }
+        if it.label.is_empty() {
+            continue;
+        }
+        let row = Rect::from_min_size(pos2(rect.left() + 1.0, y), vec2(rect.width() - 2.0, MENU_POPUP_ITEM_H));
+        let id = ui.make_persistent_id(("menuitem-c", rect.left() as i32, rect.top() as i32, i));
+        let is_hot = hot == Some(i) && it.enabled;
+        let resp = ui.interact(row, id, if it.enabled { Sense::click() } else { Sense::hover() });
+        if is_hot {
+            p.rect_filled(row, CR, HOT_BG);
+        }
+        if it.checked {
+            let c = pos2(row.left() + 10.0, row.center().y);
+            p.line_segment([c + vec2(-3.0, 0.0), c + vec2(-0.5, 2.6)], Stroke::new(1.4, TEXT));
+            p.line_segment([c + vec2(-0.5, 2.6), c + vec2(3.6, -2.6)], Stroke::new(1.4, TEXT));
+        }
+        let color = if it.enabled { TEXT } else { TEXT_DISABLED };
+        p.text(pos2(row.left() + gutter, row.center().y), Align2::LEFT_CENTER, it.label.clone(), font(), color);
+        if !it.accel.is_empty() {
+            p.text(pos2(row.right() - 8.0, row.center().y), Align2::RIGHT_CENTER, it.accel.clone(), font(), color);
+        }
+        if it.submenu {
+            let c = pos2(row.right() - 8.0, row.center().y);
+            p.add(egui::Shape::convex_polygon(
+                vec![pos2(c.x - 2.0, c.y - 3.5), pos2(c.x + 2.5, c.y), pos2(c.x - 2.0, c.y + 3.5)],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        if resp.clicked() && it.enabled && !it.submenu {
+            clicked = Some(i);
+        }
+        y += MENU_POPUP_ITEM_H;
+    }
+    clicked
+}
+
 /// 画菜单弹出层，返回被点中的项下标。
 pub fn menu_popup(ui: &mut Ui, rect: Rect, items: &[MenuItem], hot: Option<usize>) -> Option<usize> {
     let p = ui.painter().with_clip_rect(rect);

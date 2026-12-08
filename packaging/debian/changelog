@@ -1,3 +1,14 @@
+lnzip (1.2.0-1) unstable; urgency=medium
+
+  * 右键解压改为只弹一个小面板（468×430）：--extract 只显示「解压路径和选项」，
+    不再拉起整个主界面；新增 --extract-here 直接解压到档案所在目录、只显示进度，
+    完成后自动退出。
+  * 口令下拉与右键菜单去掉左侧为勾号预留的 22px 空档，文字贴左。
+  * 回退 1.1.2 的复选框左对齐：密码类对话框的复选框恢复缩进到输入框下方
+    （上一版反而不好看）。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Mon, 08 Dec 2026 21:00:00 +0800
+
 lnzip (1.1.2-1) unstable; urgency=medium
 
   * 密码类对话框（输入密码 / 设置密码 / 添加-编辑密码）的复选框改为与左侧

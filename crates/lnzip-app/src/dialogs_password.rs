@@ -158,20 +158,20 @@ pub fn draw_enter(app: &mut App, ctx: &egui::Context, d: &mut EnterPassword, rec
             just_opened = d.drop_open;
         }
 
-        // 显示密码（与左侧标签对齐，不再缩进到输入框下面留一片空白）
-        let ck = Rect::from_min_size(pos2(body.left(), e1.bottom() + 8.0), vec2(160.0, 16.0));
+        // 显示密码（缩进到输入框下方，与 WinRAR 的版式一致）
+        let ck = Rect::from_min_size(pos2(e1.left(), e1.bottom() + 7.0), vec2(160.0, 16.0));
         if w::checkbox(ui, ck, "显示密码", d.show, true).clicked() {
             d.show = !d.show;
         }
         // 保存到密码管理器
-        let ck2 = Rect::from_min_size(pos2(body.left(), ck.bottom() + 5.0), vec2(body.width(), 16.0));
+        let ck2 = Rect::from_min_size(pos2(e1.left(), ck.bottom() + 5.0), vec2(body.width() - lbl_w, 16.0));
         if w::checkbox(ui, ck2, "将密码保存到密码管理器", d.save_to_manager, true).clicked() {
             d.save_to_manager = !d.save_to_manager;
         }
 
         // 错误信息
         if let Some(err) = &d.error {
-            let er = Rect::from_min_size(pos2(body.left(), ck2.bottom() + 5.0), vec2(body.width(), 16.0));
+            let er = Rect::from_min_size(pos2(e1.left(), ck2.bottom() + 5.0), vec2(body.width() - lbl_w, 16.0));
             let ep = ui.painter().with_clip_rect(er);
             ep.text(
                 pos2(er.left(), er.center().y),
@@ -237,7 +237,7 @@ pub fn draw_enter(app: &mut App, ctx: &egui::Context, d: &mut EnterPassword, rec
             v
         };
         let labels: Vec<w::MenuItem> = items.iter().map(|(m, _)| m.clone()).collect();
-        let geom = w::menu_geom_ui(ctx, &labels);
+        let geom = w::menu_geom_compact(ctx, &labels);
         // 锚点：密码框下拉箭头下方
         let anchor = drop_anchor;
         let panel = Rect::from_min_size(anchor, vec2(geom.width.max(drop_width), geom.height));
@@ -264,7 +264,7 @@ pub fn draw_enter(app: &mut App, ctx: &egui::Context, d: &mut EnterPassword, rec
                     egui::Stroke::new(1.0, SHADOW),
                     egui::StrokeKind::Inside,
                 );
-                picked = w::menu_popup_owned(ui, panel, &labels, hot);
+                picked = w::menu_popup_compact(ui, panel, &labels, hot);
             });
         if let Some(i) = picked {
             match items.get(i).and_then(|(_, k)| k.as_ref()) {
@@ -387,12 +387,12 @@ pub fn draw_set(app: &mut App, ctx: &egui::Context, d: &mut SetPassword, rect: R
             do_ok = true;
         }
 
-        let ck = Rect::from_min_size(pos2(body.left(), r2.bottom() + 8.0), vec2(150.0, 16.0));
+        let ck = Rect::from_min_size(pos2(e2.left(), r2.bottom() + 7.0), vec2(150.0, 16.0));
         if w::checkbox(ui, ck, "显示密码", d.show, true).clicked() {
             d.show = !d.show;
         }
         if let Some(err) = &d.error {
-            let er = Rect::from_min_size(pos2(ck.left(), ck.bottom() + 5.0), vec2(body.width(), 16.0));
+            let er = Rect::from_min_size(pos2(ck.left(), ck.bottom() + 5.0), vec2(body.width() - lbl_w, 16.0));
             ui.painter().with_clip_rect(er).text(
                 pos2(er.left(), er.center().y),
                 Align2::LEFT_CENTER,
@@ -686,7 +686,7 @@ pub fn draw_edit(app: &mut App, ctx: &egui::Context, d: &mut EditDialog, rect: R
         let e2 = Rect::from_min_size(pos2(r2.left() + lbl_w, r2.top()), vec2(r2.width() - lbl_w, 21.0));
         w::edit(ui, e2, "pwedit-pw", &mut d.pw, EditStyle { password: !d.show, enabled: true });
 
-        let ck = Rect::from_min_size(pos2(body.left(), r2.bottom() + 7.0), vec2(140.0, 16.0));
+        let ck = Rect::from_min_size(pos2(e2.left(), r2.bottom() + 6.0), vec2(140.0, 16.0));
         if w::checkbox(ui, ck, "显示密码", d.show, true).clicked() {
             d.show = !d.show;
         }
