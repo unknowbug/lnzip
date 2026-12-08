@@ -237,6 +237,12 @@ gh variable set GITCODE_USER  --repo unknowbug/lnzip --body xiao19881026   # 可
 脚本用 `git push --mirror`，远程多出来的分支/tag 会被删除（镜像语义）；
 令牌只出现在当次 push 的命令行，不写入 `.git/config`。
 
+## 发布状态
+
+**1.4.0 起为受支持版本。** 更早的 Release（1.0.0–1.3.13）存在已知缺陷（解压漏文件、
+伪装包打不开、进度框卡死、"无限重解"等），已从 Releases 页面撤下，仅供历史归档；
+排障请以 1.4.0 为基准。
+
 ## 版本号规则
 
 `X.Y.Z` 三段，含义固定：
