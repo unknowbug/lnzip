@@ -1,3 +1,11 @@
+lnzip (1.3.5-1) unstable; urgency=medium
+
+  * 「将密码保存到密码管理器」改为**默认不勾选**：没在管理器里主动加过的口令
+    不再自动落盘（此前默认勾选，任何输入过的口令都会被记录）。
+    持久化的 save_password 默认值也改为 0。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Tue, 09 Dec 2026 02:35:00 +0800
+
 lnzip (1.3.4-1) unstable; urgency=medium
 
   * 配置写入前保留上一版（`lnzip.ini.bak`，0600）：口令管理器条目和界面

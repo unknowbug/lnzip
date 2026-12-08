@@ -65,7 +65,7 @@ impl EnterPassword {
             retry,
             pw: String::new(),
             show: false,
-            save_to_manager: true,
+            save_to_manager: false,
             error,
             focus_once: true,
             drop_open: false,

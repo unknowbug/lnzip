@@ -357,7 +357,7 @@ pub struct Settings {
     // ---- 对话框选项（跨进程保持）----
     /// 口令框：显示密码
     pub show_password: bool,
-    /// 口令框：将密码保存到密码管理器
+    /// 口令框：将密码保存到密码管理器（默认关：用户没主动加过就不记）
     pub save_password: bool,
     /// 解压框：解压后打开目标文件夹
     pub extract_open_after: bool,
@@ -396,7 +396,7 @@ impl Default for Settings {
             cols: lnzip_core::model::COLUMN_WIDTHS,
             win: [900.0, 560.0],
             show_password: false,
-            save_password: true,
+            save_password: false,
             extract_open_after: true,
             extract_flat: false,
             extract_overwrite: 0,
