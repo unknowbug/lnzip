@@ -18,6 +18,8 @@ use crate::state::App;
 pub enum Kind {
     Main,
     Compact,
+    /// 进度框：独立顶层窗口，自己一个标题栏，不需要任何遮挡层
+    Progress,
 }
 
 impl Kind {
@@ -25,12 +27,14 @@ impl Kind {
         match self {
             Kind::Main => ("pos", "pos_set"),
             Kind::Compact => ("pos_compact", "pos_compact_set"),
+            Kind::Progress => ("", ""),
         }
     }
     fn default_size(self) -> (f32, f32) {
         match self {
             Kind::Main => (900.0, 560.0),
             Kind::Compact => (480.0, 410.0),
+            Kind::Progress => (440.0, 216.0),
         }
     }
 }
@@ -43,7 +47,7 @@ pub fn initial_position(app: &App, kind: Kind) -> Option<(f32, f32)> {
         let (dw, dh) = kind.default_size();
         match kind {
             Kind::Main => (app.settings.win[0], app.settings.win[1]),
-            Kind::Compact => (dw, dh),
+            Kind::Compact | Kind::Progress => (dw, dh),
         }
     };
     let monitors = crate::sys::monitor_rects();
@@ -60,9 +64,17 @@ pub fn initial_position(app: &App, kind: Kind) -> Option<(f32, f32)> {
         })
         .or_else(|| monitors.first().copied())?;
 
+    if kind == Kind::Progress {
+        // 进度窗口每次居中到指针所在屏，不记忆位置
+        return Some((
+            target.0 + ((target.2 - w) / 2.0).max(0.0),
+            target.1 + ((target.3 - h) / 2.0).max(0.0),
+        ));
+    }
     let (saved, saved_set) = match kind {
         Kind::Main => (app.settings.pos, app.settings.pos_set),
         Kind::Compact => (app.settings.pos_compact, app.settings.pos_compact_set),
+        Kind::Progress => ([0.0, 0.0], false),
     };
     let on_target = saved_set
         && saved[0] >= target.0
@@ -119,7 +131,7 @@ pub fn track_position(app: &mut App, ctx: &Context) {
 pub fn drag_rect(full: Rect, kind: Kind) -> Rect {
     let reserve = match kind {
         Kind::Main => lnzip_ui::theme::TITLE_BTN_W * 3.0 + 2.0,
-        Kind::Compact => 34.0,
+        Kind::Compact | Kind::Progress => 34.0,
     };
     Rect::from_min_max(
         full.min,

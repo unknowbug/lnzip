@@ -56,6 +56,21 @@ pub fn find_conflict(dest: &Path, entries: &[(String, bool)]) -> Option<Conflict
     None
 }
 
+/// 冲突时挑一个干净的目标目录：`X` 不行就试 `X_1`、`X_2`…（最多 `max_tries` 次）。
+/// 全部都不行则返回 None（调用方据此报错）。
+pub fn pick_free_dest(dest: &Path, entries: &[(String, bool)], max_tries: u32) -> Option<PathBuf> {
+    if find_conflict(dest, entries).is_none() {
+        return Some(dest.to_path_buf());
+    }
+    for n in 1..=max_tries {
+        let alt = PathBuf::from(format!("{}_{}", dest.display(), n));
+        if find_conflict(&alt, entries).is_none() {
+            return Some(alt);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,5 +124,29 @@ mod tests {
         let e = vec![("A269/b.txt".to_string(), false), ("A269".to_string(), true)];
         assert_eq!(find_conflict(&d, &e), None);
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn picks_free_dest_on_conflict() {
+        let d = tmp("pickfree");
+        // 目标里存在同名文件，挡住目录 → 应改用 X_1
+        fs::write(d.join("A269"), b"x").unwrap();
+        let e = vec![("A269/a.txt".to_string(), false)];
+        let picked = pick_free_dest(&d, &e, 5).expect("应能找到替代目录");
+        assert_eq!(picked, PathBuf::from(format!("{}_{}", d.display(), 1)));
+
+        // 干净目录直接用自己
+        let clean = tmp("pickfree2");
+        assert_eq!(pick_free_dest(&clean, &e, 5).unwrap(), clean);
+
+        // 连 X_1 也被占住时就跳到 X_2
+        fs::create_dir_all(format!("{}_{}", d.display(), 1)).ok();
+        fs::write(format!("{}/A269", format!("{}_{}", d.display(), 1)), b"x").ok();
+        let picked2 = pick_free_dest(&d, &e, 5).expect("应继续找");
+        assert!(picked2.ends_with(format!("{}_{}", d.file_name().unwrap().to_string_lossy(), 2)));
+
+        let _ = fs::remove_dir_all(&d);
+        let _ = fs::remove_dir_all(&clean);
+        let _ = fs::remove_dir_all(format!("{}_{}", d.display(), 1));
     }
 }

@@ -294,9 +294,10 @@ impl App {
         //    绝不"解到一半失败"在目标目录留下残骸。
         // ② 路径冲突先验：计划写出的文件若与目标里已有的**目录**同名（或反之），
         //    这种冲突无法靠覆盖解决，提前拒绝并指出具体路径。
-        if !self.preflight_extract(&archive, &dest, &names, &opts) {
-            return;
-        }
+        let dest = match self.preflight_extract_into(&archive, &dest, &names, &opts) {
+            Some(d) => d,
+            None => return,
+        };
 
         // ③ 避免双层嵌套：档案里所有条目都在同一个顶层目录 `X/` 下，而用户选的
         //    目标目录名恰好也叫 X → 解到 X/X/… 。这种情况把目标换成父目录，
@@ -384,6 +385,18 @@ impl App {
         names: &[String],
         opts: &ExtractOptions,
     ) -> bool {
+        self.preflight_extract_into(archive, dest, names, opts).is_some()
+    }
+
+    /// 前置检查；冲突时自动给出一个干净的目标目录（`X_1`、`X_2`…）。
+    /// 返回 None 表示已弹框并放弃本次解压。
+    fn preflight_extract_into(
+        &mut self,
+        archive: &Path,
+        dest: &Path,
+        names: &[String],
+        opts: &ExtractOptions,
+    ) -> Option<PathBuf> {
         // ① 口令
         let is_rar = lnzip_core::rarfallback::looks_like_rar(archive);
         let pw_ok = if is_rar {
@@ -410,7 +423,7 @@ impl App {
         if !pw_ok {
             self.msg = "需要密码".to_string();
             self.prompt_password(TaskKind::Extract, Some(archive.to_path_buf()));
-            return false;
+            return None;
         }
 
         // ② 路径冲突：只查文件↔目录撞名（这种覆盖策略救不了，提前拒绝比事后留残骸好）
@@ -434,6 +447,11 @@ impl App {
                 .collect()
         };
         if let Some(c) = lnzip_core::pathcheck::find_conflict(dest, &entries) {
+            // 冲突多半是上次解压残留。自动换一个干净目录继续，而不是把人堵在报错框里。
+            if let Some(alt) = lnzip_core::pathcheck::pick_free_dest(dest, &entries, 5) {
+                self.msg = format!("目标有残留，已改用 {}", alt.display());
+                return Some(alt);
+            }
             self.msg = "解压目标冲突".to_string();
             let why = if c.want_file_found_dir {
                 format!(
@@ -454,9 +472,9 @@ impl App {
                     c.entry
                 ),
             );
-            return false;
+            return None;
         }
-        true
+        Some(dest.to_path_buf())
     }
 
     /// `tool`: None = 7z；Some("unrar") = RAR 回退

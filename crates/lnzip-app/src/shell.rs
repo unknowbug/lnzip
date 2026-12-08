@@ -15,6 +15,12 @@ use crate::state::{App, Dialog};
 use crate::sys;
 
 impl eframe::App for App {
+    /// 窗口清屏色 = 窗口底色。不设的话未被绘制覆盖的边缘会露出默认黑色，
+    /// 用户看到的就是"窗口四周一圈黑".
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.941, 0.941, 0.941, 1.0]
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_task(&ctx);
