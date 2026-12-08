@@ -1,7 +1,21 @@
 # Lnzip
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Rust](https://img.shields.io/badge/rust-1.75%2B-orange.svg)](Cargo.toml)
+[![Tests](https://img.shields.io/badge/tests-26%20passing-brightgreen.svg)](crates)
+
 **WinRAR 界面 1:1 复刻的归档管理器**：Rust + 自绘 Win32 classic 控件，压缩内核完全委托系统 `7z`
 （`/usr/bin/7z`）子进程。程序本体不含任何压缩算法实现。
+
+![主窗口](docs/screenshots/main.png)
+
+| 右键菜单 | 口令框（历史下拉 + 管理） | 密码管理器 |
+|---|---|---|
+| ![](docs/screenshots/context-menu.png) | ![](docs/screenshots/password-prompt.png) | ![](docs/screenshots/password-manager.png) |
+
+| 压缩对话框 | 解压对话框 | 估计压缩 |
+|---|---|---|
+| ![](docs/screenshots/add-dialog.png) | ![](docs/screenshots/extract-dialog.png) | ![](docs/screenshots/estimate.png) |
 
 ```
 crates/
@@ -10,12 +24,24 @@ crates/
   lnzip-app/    主程序：六横带主窗口、菜单、密码管理器、7 个对话框、动作层
 ```
 
-## 构建与运行
+## 安装
+
+### deb 包（Deepin / Debian / Ubuntu 系）
+
+```bash
+sudo dpkg -i lnzip_1.0.0-1_amd64.deb     # 缺依赖时：sudo apt -f install
+```
+
+包内容：`/usr/bin/lnzip`、两个 desktop 条目（主程序 + 文件管理器右键「Lnzip 解压」）、
+hicolor 图标（16→256 + svg）、`man lnzip`、`/usr/share/doc/lnzip/`。
+
+### 源码构建
 
 ```bash
 cargo build --release          # 产物 target/release/lnzip
-cargo test                     # core/ui/app 单测
+cargo test                     # 26 条单测
 ./target/release/lnzip [路径或档案]
+bash scripts/build-deb.sh      # 打 deb → dist/
 ```
 
 依赖：Rust ≥ 1.75、`7z`（p7zip 或 7-Zip ≥ 21）、X11/Wayland + OpenGL、fontconfig、可选 `zenity`（文件选择框）。
@@ -142,9 +168,15 @@ LNZIP_DEBUG_KEYS=1 ./target/release/lnzip  # 打印按键事件
 - zip 的「更新方式」四档未做端到端验证（7z 上已验证）；`-m0` 方法选择只对 7z 生效。
 - 文件系统删除不可撤销（未接回收站）；列表末行在极小窗口下会被状态栏裁切。
 
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。本项目不含 WinRAR 的图标/字体等任何闭源资源，
+界面图标为矢量自绘复刻。
+
 ## 文档索引
 
 - 架构与判据：`.investigations/000-架构设计/架构设计.md`
 - 7z 行为账本：`knowledge/discovered/7z-cli.md`
 - 实现日志：`.investigations/100-实现记录/实现日志.md`
-- 审查意见：`reviews/`
+- 审查意见：`reviews/`（四轮独立审查，含 verdict 与逐条修复回应）
+- 截图：`docs/screenshots/`

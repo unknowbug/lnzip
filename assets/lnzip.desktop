@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Lnzip
+Name[zh_CN]=Lnzip 归档管理器
+GenericName=Archive Manager
+GenericName[zh_CN]=归档管理器
+Comment=WinRAR-style archive manager (7z backend)
+Comment[zh_CN]=WinRAR 界面风格的归档管理器（7z 内核）
+Exec=lnzip %f
+Icon=lnzip
+Terminal=false
+Categories=Utility;Archiving;FileTools;
+Keywords=archive;zip;7z;rar;extract;compress;
+MimeType=application/x-7z-compressed;application/zip;application/x-rar;application/vnd.rar;application/x-tar;application/gzip;application/x-xz;application/x-bzip2;application/x-compressed-tar;
+StartupNotify=true

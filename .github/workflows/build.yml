@@ -1,0 +1,47 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: 系统依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev libx11-dev libxkbcommon-dev libwayland-dev \
+                                  libxkbcommon-x11-dev 7zip fonts-noto-cjk
+      - name: 单测
+        run: cargo test --workspace
+      - name: 构建 release
+        run: cargo build --release --workspace
+
+  deb:
+    runs-on: ubuntu-24.04
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: 系统依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev libx11-dev libxkbcommon-dev libwayland-dev \
+                                  libxkbcommon-x11-dev librsvg2-bin 7zip
+      - name: 打 deb
+        run: bash scripts/build-deb.sh
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: lnzip-deb
+          path: dist/*.deb
+      - name: 附加到 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.deb

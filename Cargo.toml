@@ -3,8 +3,11 @@ resolver = "2"
 members = ["crates/lnzip-core", "crates/lnzip-ui", "crates/lnzip-app"]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
+license = "MIT"
+authors = ["unknowbug"]
+repository = "https://github.com/unknowbug/lnzip"
 
 [profile.release]
 opt-level = 2

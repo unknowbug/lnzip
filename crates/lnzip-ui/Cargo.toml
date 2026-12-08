@@ -2,6 +2,7 @@
 name = "lnzip-ui"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 description = "Win32 classic 主题与自绘控件（egui）"
 
 [dependencies]

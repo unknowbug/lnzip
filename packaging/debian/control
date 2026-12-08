@@ -1,0 +1,18 @@
+Package: lnzip
+Version: 1.0.0-1
+Section: utils
+Priority: optional
+Architecture: amd64
+Maintainer: unknowbug <unknowbug@users.noreply.github.com>
+Homepage: https://github.com/unknowbug/lnzip
+Depends: libc6, libgcc-s1, libgl1, libx11-6, libxkbcommon0, fonts-noto-cjk | fonts-wqy-microhei | fonts-wqy-zenhei, 7zip | p7zip-full
+Recommends: zenity, xdg-utils, desktop-file-utils
+Installed-Size: @INSTALLED_SIZE@
+Description: WinRAR 风格的归档管理器（7z 内核）
+ Lnzip 是一个 Rust 编写的图形归档管理器：界面按 WinRAR 6.x 版面 1:1 复刻
+ （自绘 Win32 classic 控件），压缩内核完全委托系统 7z 子进程，程序自身不含
+ 任何压缩算法实现。
+ .
+ 支持列举、解压（含去目录结构）、压缩（新建/追加/加密/分卷/SFX）、测试、
+ 删除、三种视图、列排序、右键菜单，以及 WinRAR 同构的密码管理（会话口令、
+ 口令管理器、按档案名/掩码自动匹配与自动试用、口令框历史下拉）。

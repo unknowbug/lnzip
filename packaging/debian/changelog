@@ -1,0 +1,10 @@
+lnzip (1.0.0-1) unstable; urgency=medium
+
+  * 首个公开版本：WinRAR 版面复刻的归档管理器。
+  * 7z 子进程后端：列举 / 解压 / 压缩 / 测试 / 删除 / 估计，全程进度与取消。
+  * 密码管理：会话口令、口令管理器（描述/密码/用于）、按掩码自动匹配与试用、
+    口令框历史下拉与管理入口。
+  * 界面：六横带版面、14→9 个工具栏按钮、三视图、7 列详细列表、右键菜单。
+  * 打包：deb（/usr/bin/lnzip、desktop、hicolor 图标、man 页）。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Mon, 08 Dec 2026 18:00:00 +0800

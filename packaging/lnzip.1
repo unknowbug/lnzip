@@ -1,0 +1,39 @@
+.TH LNZIP 1 "2026-12-08" "lnzip 1.0.0" "User Commands"
+.SH NAME
+lnzip \- WinRAR 风格归档管理器（7z 内核）
+.SH SYNOPSIS
+.B lnzip
+[\fI路径\fR]
+.br
+.B lnzip
+\fB--extract\fR \fI档案\fR
+.SH DESCRIPTION
+.B lnzip
+是一个图形归档管理器。界面按 WinRAR 6.x 版面复刻（自绘 Win32 classic 控件），
+所有归档读写均通过系统
+.BR 7z (1)
+子进程完成，程序自身不实现任何压缩算法。
+.SH OPTIONS
+.TP
+.I 路径
+启动目录；若给的是档案则直接打开并列举内容。
+.TP
+.B \-\-extract, \-x
+把随后的档案直接当作「解压」目标，启动即弹「解压路径和选项」对话框；
+档案加密时会再弹口令框（含历史下拉与密码管理入口）。供文件管理器右键调用。
+.SH ENVIRONMENT
+.TP
+.B LNZIP_DEBUG
+设为非空时，把每次 7z 调用的 argv 与工作目录打到 stderr（动作审计）。
+.TP
+.B LNZIP_DEBUG_KEYS
+设为非空时打印按键事件。
+.SH FILES
+.TP
+.I ~/.config/lnzip/lnzip.ini
+界面设置与密码管理器条目（权限 0600，原子写；口令为混淆存储，不加密）。
+.SH SEE ALSO
+.BR 7z (1),
+.BR p7zip (1)
+.SH AUTHOR
+unknowbug <unknowbug@users.noreply.github.com>, MIT License.
