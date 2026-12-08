@@ -7,7 +7,34 @@ use lnzip_ui::widgets as w;
 use crate::state::{App, Dialog};
 
 /// 画对话框外框，返回 (内容区, 是否请求关闭)
+/// 紧凑模式标记：对话框直接长在窗口里，不再自带标题条与阴影
+/// （用户要的"独立窗口"——WinRAR 的解压窗口就是一个窗口，不是窗口套窗口）。
+pub fn set_frameless(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("dlg-frameless"), on));
+}
+
+fn frameless(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("dlg-frameless")).unwrap_or(false))
+}
+
 pub fn frame(ui: &mut Ui, rect: Rect, title: &str) -> (Rect, bool) {
+    // 紧凑窗口里对话框就是窗口本身：不画阴影、不画自己的标题条，
+    // 省下的空间直接给内容（WinRAR 的解压窗口就是一个窗口）。
+    if frameless(ui.ctx()) {
+        let p = ui.painter().with_clip_rect(rect.expand(2.0));
+        p.rect_filled(rect, egui::CornerRadius::ZERO, FACE);
+        p.rect_stroke(
+            rect,
+            egui::CornerRadius::ZERO,
+            Stroke::new(1.0, SHADOW),
+            egui::StrokeKind::Inside,
+        );
+        let body = Rect::from_min_max(
+            pos2(rect.left() + DLG_PAD, rect.top() + DLG_PAD),
+            pos2(rect.right() - DLG_PAD, rect.bottom() - 8.0),
+        );
+        return (body, false);
+    }
     let p = ui.painter().with_clip_rect(rect.expand(8.0));
     p.rect_filled(
         rect.translate(vec2(3.0, 3.0)),
@@ -101,7 +128,7 @@ pub fn draw(
     {
         return true;
     }
-    let _ = compact;
+    set_frameless(ctx, compact);
     match dlg {
         Dialog::Add(d) => crate::dialogs_add::draw(app, ctx, d, rect),
         Dialog::Extract(d) => crate::dialogs_extract::draw(app, ctx, d, rect),

@@ -27,6 +27,10 @@ impl eframe::App for App {
         let full = ui.max_rect();
         self.window_rect = full;
 
+        // 窗口背景（曾经因为一次误删导致整窗黑底）
+        ui.painter()
+            .rect_filled(full, egui::CornerRadius::ZERO, FACE);
+
         // 窗口位置/拖动全部交给 window 模块
         crate::window::apply_pending(&ctx, self);
         crate::window::track_position(self, &ctx);
