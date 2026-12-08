@@ -1,3 +1,12 @@
+lnzip (1.2.4-1) unstable; urgency=medium
+
+  * 拖动窗口跟手问题彻底修好：v1.2.3 每帧回读 viewport.outer_rect 当基准，
+    而窗口管理器应用位置有延迟，读到的是旧值 → 位移越拖越偏。现在拖动开始时
+    把窗口位置记为自己的虚拟基准，之后只按单帧指针位移累加，不再回读。
+    实测右拖 120→+120、左拖 120→-120、一步甩 200→+200、轻量面板 60→+60。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Mon, 08 Dec 2026 22:20:00 +0800
+
 lnzip (1.2.3-1) unstable; urgency=medium
 
   * 修拖动窗口乱闪/跟手距离不符：v1.2.2 用「窗口内坐标 - 拖动起点」当位移，

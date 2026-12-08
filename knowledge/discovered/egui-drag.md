@@ -32,6 +32,23 @@ if d.dragged() {
 为什么对：`pointer.delta()` 只在有移动事件时非零，而此时窗口上一次的移动量已经从该
 位移里抵掉（事件坐标是相对当前窗口原点算的），因此不会重复累加。
 
+## 坑 3：每帧回读 `viewport.outer_rect` 当基准 → 越拖越偏
+
+窗口管理器应用 `OuterPosition` 有延迟：这一帧读到的是上一帧（甚至更早）的位置。
+拿它当基准累加，误差会一直累积，表现为"鼠标走了 100px，窗口只走了 80px"，而且飘。
+
+正解：拖动开始时记一个**自己的虚拟窗口位置**，之后只做 `vpos += pointer.delta()`，
+不再回读 `outer_rect`。WM 慢一拍也不会污染计算，落后时下一帧自然补上。
+
+```rust
+if d.drag_started() { store(viewport.outer_rect.min) }        // 只这一次读
+if d.dragged() && pointer.delta() != 0 {
+    vpos += pointer.delta();
+    send_viewport_cmd(OuterPosition(vpos));
+}
+if d.drag_stopped() { drop(vpos) }
+```
+
 ## 实测（xdotool 合成拖动，10 步 × 10px）
 
 | 操作 | 期望 | 实测 |
@@ -40,3 +57,5 @@ if d.dragged() {
 | 主窗口左移 80 | -80 | -80 ✅ |
 | 主窗口下移 40 | +40 | +35（个别事件被合并，可接受） |
 | 轻量面板右移 60 | +60 | +60 ✅ |
+| 一步甩 200（大跨步） | +200 | +200 ✅ |
+| 左拖 120 后右拖 120（往返） | 回到原位 | 回到原位 ✅ |

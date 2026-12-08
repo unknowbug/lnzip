@@ -825,24 +825,36 @@ pub fn caption(
     let id = ui.make_persistent_id(("captiondrag", rect.left() as i32, rect.top() as i32));
     let d = ui.interact(drag, id, Sense::click_and_drag());
 
-    // 自己实现拖动。两条弯路记在这里，免得以后重犯：
-    // ① `ViewportCommand::StartDrag` 走窗口管理器的 _NET_WM_MOVERESIZE，在 Deepin 上
-    //    只在极窄区域生效（用户实测"只有左上角一点点能拖"）；
-    // ② 用「窗口内坐标 - 拖动起点」当位移会重复计算窗口已经吃掉的那段，
-    //    表现为乱闪、跟手距离对不上（用户实测）。
-    // 正确做法：只在指针**真的动了**的那些帧，用本帧指针位移（`pointer.delta()`）平移窗口；
-    // 窗口上一次移动量已从该位移里抵掉，因此不会重复累加。
+    // 自己实现拖动。三条弯路记在这里，免得以后重犯：
+    // ① `ViewportCommand::StartDrag` 走窗口管理器的 _NET_WM_MOVERESIZE，Deepin 下只在
+    //    极窄区域生效（用户："只有最左上角一小点能拖"）；
+    // ② 用「窗口内坐标 - 拖动起点」算位移 → 把窗口已吃掉的那段又算一遍，乱闪；
+    // ③ 每帧读 `viewport.outer_rect` 当基准 → 窗口管理器应用位置有延迟，
+    //    读到的是旧值，位移越拖越偏（用户："鼠标和窗口移动距离对不上"）。
+    //
+    // 正解：拖动开始时把窗口位置记成**自己的虚拟基准**，之后只按单帧指针位移累加，
+    // 不再读回 outer_rect。WM 慢一拍也不会污染计算，落后时下一帧自然补上。
+    let vpos_id = egui::Id::unique(("captiondrag-vpos", rect.left() as i32, rect.top() as i32));
+    if d.drag_started() {
+        if let Some(outer) = ui.input(|i| i.viewport().outer_rect.map(|r| r.min)) {
+            ui.data_mut(|m| m.insert_temp(vpos_id, outer));
+        }
+    }
     if d.dragged() {
         let dlt = ui.input(|i| i.pointer.delta());
         if dlt.x.abs() >= 0.5 || dlt.y.abs() >= 0.5 {
-            if let Some(outer) = ui.input(|i| i.viewport().outer_rect.map(|r| r.min)) {
+            if let Some(mut vpos) = ui.data(|m| m.get_temp::<egui::Pos2>(vpos_id)) {
+                vpos += dlt;
+                ui.data_mut(|m| m.insert_temp(vpos_id, vpos));
                 if std::env::var_os("LNZIP_DEBUG").is_some() {
-                    eprintln!("[drag] outer={outer:?} dlt={dlt:?} -> {:?}", outer + dlt);
+                    eprintln!("[drag] vpos={vpos:?} dlt={dlt:?}");
                 }
-                ui.ctx()
-                    .send_viewport_cmd(egui::ViewportCommand::OuterPosition(outer + dlt));
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::OuterPosition(vpos));
             }
         }
+    }
+    if d.drag_stopped() {
+        ui.data_mut(|m| m.remove_temp::<egui::Pos2>(vpos_id));
     }
     if d.double_clicked() {
         hit = CaptionHit::Max;
