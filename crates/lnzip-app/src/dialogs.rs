@@ -94,6 +94,13 @@ pub fn draw(
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         return true;
     }
+    // 只有「确定/关闭」这一种结果的对话框，Enter 也应当能关掉，
+    // 避免按钮点不中时把人困在对话框里（用户实测踩过）。
+    if ctx.input(|i| i.key_pressed(egui::Key::Enter))
+        && matches!(dlg, Dialog::About | Dialog::Message(_) | Dialog::Info(_))
+    {
+        return true;
+    }
     let _ = compact;
     match dlg {
         Dialog::Add(d) => crate::dialogs_add::draw(app, ctx, d, rect),

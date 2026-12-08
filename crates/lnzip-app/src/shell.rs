@@ -601,13 +601,22 @@ impl App {
         for i in 0..n {
             let is_top = i + 1 == n;
             let mut dlg = std::mem::replace(&mut self.dialogs[i], Dialog::None);
-            let size = dlg.size();
+            // 窗口比对话框还小时按窗口缩，否则右下的按钮会跑到窗外点不到
+            let mut size = dlg.size();
+            size.x = size.x.min(full.width() - 8.0).max(200.0);
+            size.y = size.y.min(full.height() - 8.0).max(120.0);
             let off = (n - 1 - i) as f32 * 18.0;
             let pos = pos2(
                 full.center().x - size.x / 2.0 + off,
                 full.center().y - size.y / 2.0 + off,
             );
-            let rect = Rect::from_min_size(pos, size);
+            // 夹进窗口：窗口被缩小时对话框（连同底部按钮）不能跑到窗外，
+            // 否则按钮点不到，只能 Esc。
+            let clamped = pos2(
+                pos.x.clamp(full.left(), (full.right() - size.x).max(full.left())),
+                pos.y.clamp(full.top(), (full.bottom() - size.y).max(full.top())),
+            );
+            let rect = Rect::from_min_size(clamped, size);
             if is_top && !self.compact {
                 // 点击遮罩区不传递到下层
                 egui::Area::new(egui::Id::unique("dlg_blocker"))
