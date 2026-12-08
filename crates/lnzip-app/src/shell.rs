@@ -53,7 +53,8 @@ impl eframe::App for App {
                     (s.y + TITLEBAR_H + 16.0 + off).max(200.0),
                 )
             } else if self.task.is_some() {
-                vec2(460.0, TITLEBAR_H + 200.0)
+                // 进度内容 168 高 + 标题栏 + 上下留白，别留一大片空白
+                vec2(460.0, TITLEBAR_H + 168.0 + 24.0)
             } else {
                 vec2(468.0, 430.0)
             };
@@ -679,7 +680,7 @@ impl App {
             return;
         }
         let full = self.window_rect;
-        let size = vec2(440.0, 216.0);
+        let size = vec2(440.0, 168.0);
         let pos = pos2(full.center().x - size.x / 2.0, full.center().y - size.y / 2.0);
         let rect = Rect::from_min_size(pos, size);
 
@@ -728,48 +729,18 @@ impl App {
                     font(),
                     TEXT,
                 );
-                // 黑区：滚动显示正在处理的条目（WinRAR 的进度框就是这个样子）
-                let logbox = Rect::from_min_size(
-                    pos2(rect.left() + 12.0, rect.top() + DLG_CAPTION_H + 8.0),
-                    vec2(rect.width() - 24.0, 58.0),
+                // 当前条目（WinRAR 的解压进度框就是一行文件名，没有黑底块；
+                // 黑底是另一个"命令输出"窗口的东西，别混进来）
+                p.text(
+                    pos2(rect.left() + 12.0, rect.top() + DLG_CAPTION_H + 14.0),
+                    Align2::LEFT_CENTER,
+                    w::ellipsize(ui, &item, font(), rect.width() - 24.0),
+                    font(),
+                    TEXT,
                 );
-                p.rect_filled(logbox, egui::CornerRadius::ZERO, Color32::BLACK);
-                p.rect_stroke(
-                    logbox,
-                    egui::CornerRadius::ZERO,
-                    Stroke::new(1.0, Color32::from_rgb(0x40, 0x40, 0x40)),
-                    StrokeKind::Inside,
-                );
-                // 取最近 4 条，最新的一条高亮
-                let tail: Vec<String> = {
-                    let mut v: Vec<String> = task.recent.iter().rev().take(4).cloned().collect();
-                    v.reverse();
-                    if v.is_empty() && !item.is_empty() {
-                        v.push(item.clone());
-                    }
-                    v
-                };
-                let line_h = 12.0;
-                let mut ly = logbox.bottom() - 5.0 - line_h;
-                for (idx, name) in tail.iter().enumerate().rev() {
-                    let is_last = idx + 1 == tail.len();
-                    let color = if is_last {
-                        Color32::WHITE
-                    } else {
-                        Color32::from_rgb(0x9a, 0x9a, 0x9a)
-                    };
-                    p.text(
-                        pos2(logbox.left() + 5.0, ly + line_h * 0.5),
-                        Align2::LEFT_CENTER,
-                        w::ellipsize(ui, name, egui::FontId::monospace(11.0), logbox.width() - 10.0),
-                        egui::FontId::monospace(11.0),
-                        color,
-                    );
-                    ly -= line_h;
-                }
                 // 进度条
                 let bar = Rect::from_min_size(
-                    pos2(rect.left() + 12.0, logbox.bottom() + 10.0),
+                    pos2(rect.left() + 12.0, rect.top() + DLG_CAPTION_H + 30.0),
                     vec2(rect.width() - 24.0, 16.0),
                 );
                 w::progress(&p, bar, pct as f32 / 100.0);
