@@ -60,6 +60,32 @@ pub fn extract(
     let Some(exe) = locate() else {
         return Err(SevenError::NotFound);
     };
+    // 先快速验证口令（unrar l 只读文件头），口令错就别在目标目录留下 0 字节残file
+    if let Some(exe0) = locate() {
+        let mut chk: Vec<String> = vec!["l".into(), "-idq".into()];
+        match password {
+            Some(pw) if !pw.is_empty() => chk.push(format!("-p{pw}")),
+            _ => chk.push("-p-".into()),
+        }
+        chk.push(archive.to_string_lossy().into_owned());
+        if let Ok(out) = Command::new(&exe0)
+            .args(&chk)
+            .env("LC_ALL", "C")
+            .stdin(Stdio::null())
+            .output()
+        {
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            if out.status.code() != Some(0) && looks_like_password_error(&text) {
+                cb(Event::Log(text.lines().next().unwrap_or("密码不正确").to_string()));
+                return Ok(11); // unrar 的「密码错误」退出码
+            }
+        }
+    }
+
     let mut args: Vec<String> = vec!["x".into(), "-o+".into(), "-y".into(), "-idq".into()];
     if let Some(pw) = password {
         if !pw.is_empty() {
