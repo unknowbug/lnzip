@@ -409,7 +409,7 @@ impl Dialog {
             Dialog::PasswordEdit(_) => egui::vec2(392.0, 226.0),
             Dialog::Info(_) => egui::vec2(420.0, 286.0),
             Dialog::Estimate(_) => egui::vec2(470.0, 316.0),
-            Dialog::About => egui::vec2(392.0, 236.0),
+            Dialog::About => egui::vec2(430.0, 268.0),
             Dialog::Options(_) => egui::vec2(430.0, 300.0),
             Dialog::Find(_) => egui::vec2(380.0, 168.0),
             Dialog::Message(m) => egui::vec2(380.0, m.height),

@@ -1,3 +1,11 @@
+lnzip (1.0.1-1) unstable; urgency=medium
+
+  * 修复「关于」对话框：7z 版本行不再带整段版权信息、三条标题与分隔线不再重叠、
+    图标按矩形缩放、长路径按宽度截断；新增「复制信息」按钮。
+  * 版本号改为跟随 Cargo 包版本，不再硬编码。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Mon, 08 Dec 2026 19:10:00 +0800
+
 lnzip (1.0.0-1) unstable; urgency=medium
 
   * 首个公开版本：WinRAR 版面复刻的归档管理器。

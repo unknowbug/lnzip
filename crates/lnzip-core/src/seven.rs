@@ -89,6 +89,11 @@ impl SevenZip {
                     .find(|l| l.contains("7-Zip") || l.contains("p7zip"))
                     .unwrap_or("7-Zip")
                     .trim()
+                    // "7-Zip 26.02 (x64) : Copyright (c) … : 2026-06-25" → 只留前半段
+                    .split(" : ")
+                    .next()
+                    .unwrap_or("7-Zip")
+                    .trim()
                     .to_string()
             })
             .unwrap_or_else(|_| "7-Zip".into());

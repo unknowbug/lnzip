@@ -43,7 +43,10 @@ install -m 0644 packaging/debian/changelog "$DOC/changelog"
 gzip -9n "$DOC/changelog"
 
 SIZE="$(du -sk --exclude=DEBIAN "$STAGE" | cut -f1)"
-sed "s/@INSTALLED_SIZE@/$SIZE/" packaging/debian/control > "$STAGE/DEBIAN/control"
+# 版本号与 Installed-Size 都从真源生成，避免 control 里的硬编码漂移
+sed -e "s/@INSTALLED_SIZE@/$SIZE/" \
+    -e "s/^Version: .*/Version: ${VER}-1/" \
+    packaging/debian/control > "$STAGE/DEBIAN/control"
 install -m 0755 packaging/debian/postinst "$STAGE/DEBIAN/postinst"
 install -m 0755 packaging/debian/postrm   "$STAGE/DEBIAN/postrm"
 

@@ -17,6 +17,8 @@
 |---|---|---|
 | ![](docs/screenshots/add-dialog.png) | ![](docs/screenshots/extract-dialog.png) | ![](docs/screenshots/estimate.png) |
 
+![关于](docs/screenshots/about.png)
+
 ```
 crates/
   lnzip-core/   7z 子进程封装：argv 组装 / -slt 解析 / 进度流解析 / 退出码映射（零依赖）
@@ -28,10 +30,10 @@ crates/
 
 ### deb 包（Deepin / Debian / Ubuntu 系）
 
-从 [Releases](https://github.com/unknowbug/lnzip/releases/latest) 下载 `lnzip_1.0.0-1_amd64.deb`：
+从 [Releases](https://github.com/unknowbug/lnzip/releases/latest) 下载 `lnzip_1.0.1-1_amd64.deb`：
 
 ```bash
-sudo dpkg -i lnzip_1.0.0-1_amd64.deb     # 缺依赖时：sudo apt -f install
+sudo dpkg -i lnzip_1.0.1-1_amd64.deb     # 缺依赖时：sudo apt -f install
 ```
 
 也可本地打包：`bash scripts/build-deb.sh` → `dist/`。

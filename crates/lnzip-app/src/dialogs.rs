@@ -121,6 +121,13 @@ pub fn ui_at(ctx: &egui::Context, id: egui::Id, rect: Rect, f: impl FnOnce(&mut 
         });
 }
 
+/// 水平分隔线（1px 凹槽）
+pub fn hline_ui(ui: &Ui, x0: f32, x1: f32, y: f32) {
+    let p = ui.painter();
+    p.line_segment([pos2(x0, y), pos2(x1, y)], Stroke::new(1.0, SHADOW));
+    p.line_segment([pos2(x0, y + 1.0), pos2(x1, y + 1.0)], Stroke::new(1.0, HILIGHT));
+}
+
 /// 标签文本
 pub fn label(ui: &mut Ui, pos: egui::Pos2, text: &str, color: Color32) {
     let clip = Rect::from_min_size(pos2(pos.x, pos.y - 10.0), vec2(600.0, 20.0));

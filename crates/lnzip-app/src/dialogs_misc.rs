@@ -217,49 +217,105 @@ pub fn draw_info(_app: &mut App, ctx: &egui::Context, d: &mut InfoDialog, rect: 
 
 pub fn draw_about(app: &mut App, ctx: &egui::Context, rect: Rect) -> bool {
     let mut close = false;
+    let mut copy = false;
     let seven = app.seven_note.clone();
-    let font = app.caption_font.clone();
+    let font_path = app.caption_font.clone();
+
     crate::dialogs::ui_at(ctx, egui::Id::unique(("aboutdlg", rect.left() as i32)), rect, |ui| {
         let (body, x) = crate::dialogs::frame(ui, rect, "关于 Lnzip");
         if x {
             close = true;
         }
-        // 图标
-        let icon = Rect::from_min_size(pos2(body.left() + 6.0, body.top() + 6.0), vec2(48.0, 48.0));
-        lnzip_ui::icons::paint_tool(&ui.painter().with_clip_rect(icon), icon, lnzip_ui::icons::ToolIcon::Add);
         let p = ui.painter().with_clip_rect(body);
-        let mut y = body.top() + 8.0;
-        for (txt, size) in [
-            ("Lnzip 1.0.0".to_string(), 14.0f32),
-            ("WinRAR 界面复刻 · Rust 实现".to_string(), 12.0),
-            ("压缩内核：系统 7z 子进程".to_string(), 12.0),
+
+        // 图标：用可缩放的归档图标（16 单位规范坐标系，40px 也清晰）
+        let icon = Rect::from_min_size(pos2(body.left() + 4.0, body.top() + 4.0), vec2(40.0, 40.0));
+        lnzip_ui::icons::paint_file(
+            &ui.painter().with_clip_rect(icon),
+            icon,
+            lnzip_ui::icons::FileIconKind::Archive,
+        );
+
+        // 标题块
+        let tx = icon.right() + 12.0;
+        let tw = (body.right() - tx).max(60.0);
+        let mut y = body.top() + 2.0;
+        for (txt, size, dy) in [
+            (format!("Lnzip {}", env!("CARGO_PKG_VERSION")), 14.0f32, 20.0f32),
+            ("WinRAR 界面复刻 · Rust 实现".to_string(), 12.0, 16.0),
+            ("压缩内核：系统 7z 子进程".to_string(), 12.0, 16.0),
         ] {
             p.text(
-                pos2(body.left() + 66.0, y),
+                pos2(tx, y),
                 Align2::LEFT_TOP,
-                txt,
+                w::ellipsize(ui, &txt, egui::FontId::proportional(size), tw),
                 egui::FontId::proportional(size),
                 TEXT,
             );
-            y += if size > 13.0 { 22.0 } else { 17.0 };
+            y += dy;
         }
-        let mut ny = body.top() + 66.0;
-        for line in [
-            format!("7z: {seven}"),
-            format!("界面字体: {font}"),
-            "本程序不包含任何压缩算法实现，".to_string(),
-            "所有归档读写均由 7z 完成。".to_string(),
-        ] {
-            p.text(pos2(body.left() + 6.0, ny), Align2::LEFT_TOP, line, font_font(), TEXT);
-            ny += 15.0;
+
+        // 分隔线（放在三条标题之后，避免压住第三行）
+        let sep_y = body.top() + 64.0;
+        crate::dialogs::hline_ui(ui, body.left(), body.right(), sep_y);
+
+        // 信息行（标签列 + 可截断的值）
+        let label_w = 62.0;
+        let rows = [
+            ("7z", seven.clone()),
+            ("界面字体", font_path.clone()),
+            ("许可证", "MIT License".to_string()),
+            ("仓库", "github.com/unknowbug/lnzip".to_string()),
+        ];
+        let mut ry = sep_y + 8.0;
+        for (k, v) in rows {
+            p.text(
+                pos2(body.left() + 2.0, ry),
+                Align2::LEFT_TOP,
+                k,
+                font(),
+                TEXT_DISABLED,
+            );
+            p.text(
+                pos2(body.left() + label_w, ry),
+                Align2::LEFT_TOP,
+                w::ellipsize(ui, &v, font(), body.width() - label_w - 4.0),
+                font(),
+                TEXT,
+            );
+            ry += 17.0;
         }
+
+        // 说明
+        ry += 4.0;
+        for line in ["本程序不包含任何压缩算法实现，", "所有归档读写均由 7z 完成。"] {
+            p.text(
+                pos2(body.left() + 2.0, ry),
+                Align2::LEFT_TOP,
+                w::ellipsize(ui, line, font(), body.width() - 4.0),
+                font(),
+                TEXT_DISABLED,
+            );
+            ry += 16.0;
+        }
+
         let row = crate::dialogs::button_row_rect(rect);
-        if let Some(i) = crate::dialogs::buttons(ui, row, &["确定"], Some(0)) {
-            if i == 0 {
-                close = true;
+        if let Some(i) = crate::dialogs::buttons(ui, row, &["确定", "复制信息"], Some(0)) {
+            match i {
+                0 => close = true,
+                _ => copy = true,
             }
         }
     });
+
+    if copy {
+        let info = format!(
+            "Lnzip {}\n7z: {seven}\n界面字体: {font_path}\n许可证: MIT\n仓库: https://github.com/unknowbug/lnzip",
+            env!("CARGO_PKG_VERSION")
+        );
+        app.clipboard = Some(info);
+        app.msg = "关于信息已复制".to_string();
+    }
     close
 }
 
