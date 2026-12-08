@@ -275,108 +275,109 @@ pub fn paint_tool(p: &Painter, r: Rect, icon: ToolIcon) {
 // ---------------------------------------------------------------------------
 
 pub fn paint_file(p: &Painter, r: Rect, kind: FileIconKind) {
+    // 以 16×16 为规范坐标系绘制，按目标矩形缩放（大图标视图用 32px）
+    let sx = r.width() / 16.0;
+    let sy = r.height() / 16.0;
+    let q = |x: f32, y: f32| pos2(r.left() + x * sx, r.top() + y * sy);
+    let d = |w: f32, h: f32| vec2(w * sx, h * sy);
+    let rect_of = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(q(x, y), d(w, h));
+
     match kind {
         FileIconKind::Up => {
-            let c = r.center();
-            arrow(p, pos2(c.x, c.y + 5.0), pos2(c.x, c.y - 5.0), ICON_BLUE, 1.4);
-            p.rect_filled(Rect::from_center_size(pos2(c.x, c.y + 6.5), vec2(11.0, 1.6)), egui::CornerRadius::ZERO, GOLD_DARK);
+            let c = q(8.0, 8.0);
+            arrow(p, c + d(0.0, 5.0), c - d(0.0, 5.0), ICON_BLUE, 1.4 * sx);
+            p.rect_filled(rect_of(2.5, 12.0, 11.0, 1.6), egui::CornerRadius::ZERO, GOLD_DARK);
         }
         FileIconKind::Folder => {
-            let body = Rect::from_min_max(pos2(r.left() + 1.0, r.top() + 4.0), pos2(r.right() - 1.0, r.bottom() - 1.0));
-            let tab = Rect::from_min_max(pos2(r.left() + 1.0, r.top() + 2.0), pos2(r.left() + 7.0, r.top() + 4.5));
+            let tab = rect_of(1.0, 2.0, 6.0, 2.5);
+            let body = rect_of(1.0, 4.0, 14.0, 11.0);
             p.rect_filled(tab, egui::CornerRadius::ZERO, Color32::from_rgb(0xE6, 0xC4, 0x5E));
             p.rect_filled(body, egui::CornerRadius::ZERO, Color32::from_rgb(0xF2, 0xD0, 0x6A));
-            p.rect_filled(
-                Rect::from_min_max(body.min, pos2(body.right(), body.top() + 2.0)),
+            p.rect_filled(rect_of(1.0, 4.0, 14.0, 2.0), egui::CornerRadius::ZERO, Color32::from_rgb(0xF8, 0xE2, 0xA0));
+            p.rect_stroke(
+                body,
                 egui::CornerRadius::ZERO,
-                Color32::from_rgb(0xF8, 0xE2, 0xA0),
+                Stroke::new(sx.max(1.0), Color32::from_rgb(0x9A, 0x7A, 0x20)),
+                StrokeKind::Inside,
             );
-            p.rect_stroke(body, egui::CornerRadius::ZERO, Stroke::new(1.0, Color32::from_rgb(0x9A, 0x7A, 0x20)), StrokeKind::Inside);
         }
         FileIconKind::Archive => {
-            let body = Rect::from_min_max(pos2(r.left() + 2.0, r.top() + 3.0), pos2(r.right() - 2.0, r.bottom() - 1.0));
+            let body = rect_of(2.0, 3.0, 12.0, 12.0);
             p.rect_filled(body, egui::CornerRadius::ZERO, GOLD);
-            p.rect_filled(
-                Rect::from_min_max(body.min, pos2(body.right(), body.top() + 1.5)),
+            p.rect_filled(rect_of(2.0, 3.0, 12.0, 1.5), egui::CornerRadius::ZERO, GOLD_LIGHT);
+            p.rect_stroke(
+                body,
                 egui::CornerRadius::ZERO,
-                GOLD_LIGHT,
+                Stroke::new(sx.max(1.0), Color32::from_rgb(0x5C, 0x45, 0x18)),
+                StrokeKind::Inside,
             );
-            p.rect_stroke(body, egui::CornerRadius::ZERO, Stroke::new(1.0, Color32::from_rgb(0x5C, 0x45, 0x18)), StrokeKind::Inside);
-            let zx = body.center().x;
-            p.line_segment([pos2(zx, body.top() + 1.0), pos2(zx, body.bottom() - 1.0)], Stroke::new(1.0, GOLD_DARK));
+            p.line_segment([q(8.0, 4.0), q(8.0, 14.0)], Stroke::new(sx.max(1.0), GOLD_DARK));
         }
         FileIconKind::Image => {
-            let body = page(p, r, Color32::WHITE);
+            let body = page_scaled(p, r, Color32::WHITE);
             p.rect_filled(
-                Rect::from_min_max(pos2(body.left() + 2.0, body.top() + 5.0), pos2(body.right() - 2.0, body.bottom() - 2.0)),
+                Rect::from_min_max(q(5.0, 6.0), q(11.0, 11.0)),
                 egui::CornerRadius::ZERO,
                 Color32::from_rgb(0xBF, 0xE0, 0xF5),
             );
             p.add(Shape::convex_polygon(
-                vec![
-                    pos2(body.left() + 3.0, body.bottom() - 2.5),
-                    pos2(body.left() + 6.5, body.top() + 7.0),
-                    pos2(body.left() + 10.0, body.bottom() - 2.5),
-                ],
+                vec![q(5.5, 10.5), q(8.0, 7.0), q(10.5, 10.5)],
                 Color32::from_rgb(0x5A, 0x9A, 0x54),
                 Stroke::NONE,
             ));
+            let _ = body;
         }
         FileIconKind::Audio => {
-            let body = page(p, r, Color32::WHITE);
+            page_scaled(p, r, Color32::WHITE);
             p.text(
-                body.center() + vec2(0.0, 2.0),
+                q(8.0, 8.0),
                 Align2::CENTER_CENTER,
                 "♪",
-                FontId::proportional(11.0),
+                FontId::proportional(8.0 * sx),
                 Color32::from_rgb(0x3A, 0x6E, 0xA5),
             );
         }
         FileIconKind::Video => {
-            let body = page(p, r, Color32::WHITE);
+            page_scaled(p, r, Color32::WHITE);
             p.add(Shape::convex_polygon(
-                vec![
-                    body.center() + vec2(-3.0, -3.5),
-                    body.center() + vec2(4.0, 0.0),
-                    body.center() + vec2(-3.0, 3.5),
-                ],
+                vec![q(6.0, 5.5), q(10.5, 8.0), q(6.0, 10.5)],
                 Color32::from_rgb(0x3A, 0x6E, 0xA5),
                 Stroke::NONE,
             ));
         }
         FileIconKind::Exe => {
-            let body = page(p, r, Color32::WHITE);
-            p.rect_filled(
-                Rect::from_min_max(pos2(body.left() + 2.0, body.bottom() - 6.0), pos2(body.right() - 2.0, body.bottom() - 2.0)),
-                egui::CornerRadius::ZERO,
-                Color32::from_rgb(0x6E, 0x6E, 0x6E),
-            );
-            p.circle_filled(body.center() + vec2(0.0, -3.5), 2.6, Color32::from_rgb(0x9C, 0x9C, 0x9C));
+            page_scaled(p, r, Color32::WHITE);
+            p.rect_filled(rect_of(4.0, 9.0, 8.0, 3.0), egui::CornerRadius::ZERO, Color32::from_rgb(0x6E, 0x6E, 0x6E));
+            p.circle_filled(q(8.0, 6.0), 2.0 * sx, Color32::from_rgb(0x9C, 0x9C, 0x9C));
         }
-        FileIconKind::Text | FileIconKind::Unknown => {
-            let body = page(p, r, Color32::WHITE);
-            if kind == FileIconKind::Text {
-                for i in 0..4 {
-                    let y = body.top() + 4.0 + i as f32 * 2.6;
-                    p.line_segment([pos2(body.left() + 2.0, y), pos2(body.right() - 2.0, y)], Stroke::new(1.0, Color32::from_rgb(0x9A, 0x9A, 0x9A)));
-                }
+        FileIconKind::Text => {
+            page_scaled(p, r, Color32::WHITE);
+            for i in 0..4 {
+                let y = 5.0 + i as f32 * 2.2;
+                p.line_segment([q(4.0, y), q(12.0, y)], Stroke::new(sx.max(1.0), Color32::from_rgb(0x9A, 0x9A, 0x9A)));
             }
+        }
+        FileIconKind::Unknown => {
+            page_scaled(p, r, Color32::WHITE);
         }
     }
 }
 
-fn page(p: &Painter, r: Rect, fill: Color32) -> Rect {
-    let body = Rect::from_min_max(pos2(r.left() + 3.0, r.top() + 1.0), pos2(r.right() - 3.0, r.bottom() - 1.0));
+/// 缩放版「纸张」底图（16 单位坐标系）
+fn page_scaled(p: &Painter, r: Rect, fill: Color32) -> Rect {
+    let sx = r.width() / 16.0;
+    let q = |x: f32, y: f32| pos2(r.left() + x * sx, r.top() + y * (r.height() / 16.0));
+    let body = Rect::from_min_max(q(3.0, 1.0), q(13.0, 15.0));
     p.rect_filled(body, egui::CornerRadius::ZERO, fill);
-    p.rect_stroke(body, egui::CornerRadius::ZERO, Stroke::new(1.0, Color32::from_rgb(0x8A, 0x8A, 0x8A)), StrokeKind::Inside);
+    p.rect_stroke(
+        body,
+        egui::CornerRadius::ZERO,
+        Stroke::new(sx.max(1.0), Color32::from_rgb(0x8A, 0x8A, 0x8A)),
+        StrokeKind::Inside,
+    );
     // 折角
-    let f = 4.0;
     p.add(Shape::convex_polygon(
-        vec![
-            pos2(body.right() - f, body.top()),
-            pos2(body.right(), body.top() + f),
-            pos2(body.right() - f, body.top() + f),
-        ],
+        vec![q(9.0, 1.0), q(13.0, 5.0), q(9.0, 5.0)],
         Color32::from_rgb(0xD8, 0xD8, 0xD8),
         Stroke::NONE,
     ));

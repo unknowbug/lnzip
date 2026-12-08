@@ -83,6 +83,10 @@ pub fn draw(app: &mut App, ctx: &egui::Context, dlg: &mut Dialog, rect: Rect, to
         frame(&mut dummy_ui, rect, dlg.title());
         return false;
     }
+    // Esc = 取消（与 WinRAR 一致）。注意先于具体对话框处理，避免各自漏判。
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        return true;
+    }
     match dlg {
         Dialog::Add(d) => crate::dialogs_add::draw(app, ctx, d, rect),
         Dialog::Extract(d) => crate::dialogs_extract::draw(app, ctx, d, rect),
