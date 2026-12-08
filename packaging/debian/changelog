@@ -1,3 +1,10 @@
+lnzip (1.2.8-1) unstable; urgency=medium
+
+  * 仓库清理：历史中被误提交的整屏桌面截图（shots/）与本地绝对路径、
+    测试口令全部剔除；.gitignore 补齐。workflow 增加 workflow_dispatch。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Mon, 08 Dec 2026 23:55:00 +0800
+
 lnzip (1.2.7-1) unstable; urgency=medium
 
   * CI：GitHub Actions 打 tag 时把 .deb 挂到 Release 需要写权限，
