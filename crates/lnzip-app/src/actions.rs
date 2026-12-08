@@ -299,6 +299,36 @@ impl App {
             None => return,
         };
 
+        // 防死循环：同一 (档案, 目标) 15 秒内反复启动，说明有自动重试在打转，直接停下。
+        {
+            let now = std::time::Instant::now();
+            let key = (archive.clone(), dest.clone());
+            let mut trip = false;
+            match &mut self.extract_guard {
+                Some((ar, d, n, t0)) if *ar == key.0 && *d == key.1 => {
+                    if now.duration_since(*t0).as_secs() > 15 {
+                        *n = 1;
+                        *t0 = now;
+                    } else {
+                        *n += 1;
+                        trip = *n > 4;
+                    }
+                }
+                _ => self.extract_guard = Some((key.0, key.1, 1, now)),
+            }
+            if trip {
+                self.extract_guard = None;
+                self.msg = "已停止重复解压".to_string();
+                self.message(
+                    "Lnzip",
+                    "同一档案在 15 秒内被重复解压 4 次以上，已中止以避开死循环。\n\n\
+                     目标目录里可能仍有挡路的同名条目——清理后重试；\
+                     若仍有问题，请把刚才的档案与目标路径告诉我。",
+                );
+                return;
+            }
+        }
+
         // 「询问覆盖」要真的问：只有文件同名、或文件↔目录撞名才问；
         // 目录同名直接合并（WinRAR 也是这么干的）。
         if matches!(opts.overwrite, lnzip_core::seven::Overwrite::Ask) {
@@ -336,14 +366,7 @@ impl App {
             }
         }
 
-        // RAR（尤其 RAR5 的 v6 方法）7-Zip 解不了，有 unrar 就直接用它
-        let tool = if lnzip_core::rarfallback::looks_like_rar(&archive)
-            && lnzip_core::rarfallback::locate().is_some()
-        {
-            Some("unrar")
-        } else {
-            None
-        };
+        let tool = Self::pick_tool(&archive);
         self.spawn_extract_with(archive, dest, names, opts, open_after, tool);
     }
 
@@ -430,6 +453,21 @@ impl App {
         }
 
         Some((dest.to_path_buf(), listed))
+    }
+
+    /// RAR（尤其 RAR5 的 v6 方法）7-Zip 解不了，有 unrar 就直接用它
+    pub fn pick_tool_pub(archive: &Path) -> Option<&'static str> {
+        Self::pick_tool(archive)
+    }
+
+    fn pick_tool(archive: &Path) -> Option<&'static str> {
+        if lnzip_core::rarfallback::looks_like_rar(archive)
+            && lnzip_core::rarfallback::locate().is_some()
+        {
+            Some("unrar")
+        } else {
+            None
+        }
     }
 
     /// `tool`: None = 7z；Some("unrar") = RAR 回退
@@ -944,13 +982,14 @@ impl App {
                             let mut opts2 = pe.opts.clone();
                             opts2.overwrite = lnzip_core::seven::Overwrite::Rename;
                             self.msg = "有条目与已有目录同名，改用自动重命名重解".to_string();
+                            let tool = Self::pick_tool(&pe.archive);
                             self.spawn_extract_with(
                                 pe.archive.clone(),
                                 pe.dest.clone(),
                                 pe.names.clone(),
                                 opts2,
                                 pe.open_after,
-                                None,
+                                tool,
                             );
                             if let Some(t) = &mut self.task {
                                 t.renamed_retry = true;

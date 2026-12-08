@@ -411,13 +411,14 @@ pub fn draw_overwrite(
             1 => lnzip_core::seven::Overwrite::Rename,
             _ => lnzip_core::seven::Overwrite::Skip,
         };
+        let tool = crate::state::App::pick_tool_pub(&d.archive);
         app.spawn_extract_with(
             d.archive.clone(),
             d.dest.clone(),
             d.names.clone(),
             opts,
             d.open_after,
-            None,
+            tool,
         );
         return true;
     }
