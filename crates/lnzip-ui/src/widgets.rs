@@ -822,10 +822,38 @@ pub fn caption(
 
     // 拖动区：标题文字与按钮之间
     let drag = Rect::from_min_max(rect.min, pos2(x - 1.0, rect.bottom()));
-    let id = ui.make_persistent_id(("captiondrag", rect.left() as i32));
+    let id = ui.make_persistent_id(("captiondrag", rect.left() as i32, rect.top() as i32));
     let d = ui.interact(drag, id, Sense::click_and_drag());
+
+    // 自己实现拖动：`ViewportCommand::StartDrag` 依赖窗口管理器的 _NET_WM_MOVERESIZE，
+    // 在 Deepin 上实测无效（点了没反应），所以改成按指针位移移动窗口外框位置。
+    let state_id = egui::Id::unique(("captiondrag-state", rect.left() as i32, rect.top() as i32));
     if d.drag_started() {
-        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        let p0 = ui.input(|i| i.pointer.interact_pos());
+        let w0 = ui.input(|i| i.viewport().outer_rect.map(|r| r.min));
+        if let (Some(p0), Some(w0)) = (p0, w0) {
+            ui.data_mut(|m| m.insert_temp(state_id, (p0, w0)));
+        }
+    }
+    if std::env::var_os("LNZIP_DEBUG").is_some() && (d.drag_started() || d.dragged() || d.drag_stopped()) {
+        eprintln!(
+            "[caption] started={} dragged={} stopped={} ptr={:?} outer={:?}",
+            d.drag_started(),
+            d.dragged(),
+            d.drag_stopped(),
+            ui.input(|i| i.pointer.interact_pos()),
+            ui.input(|i| i.viewport().outer_rect)
+        );
+    }
+    if d.dragged() {
+        let stored = ui.data(|m| m.get_temp::<(egui::Pos2, egui::Pos2)>(state_id));
+        if let (Some((p0, w0)), Some(p1)) = (stored, ui.input(|i| i.pointer.interact_pos())) {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::OuterPosition(w0 + (p1 - p0)));
+        }
+    }
+    if d.drag_stopped() {
+        ui.data_mut(|m| m.remove_temp::<(egui::Pos2, egui::Pos2)>(state_id));
     }
     if d.double_clicked() {
         hit = CaptionHit::Max;

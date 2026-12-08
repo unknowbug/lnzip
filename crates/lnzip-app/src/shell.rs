@@ -608,7 +608,7 @@ impl App {
                 full.center().y - size.y / 2.0 + off,
             );
             let rect = Rect::from_min_size(pos, size);
-            if is_top {
+            if is_top && !self.compact {
                 // 点击遮罩区不传递到下层
                 egui::Area::new(egui::Id::unique("dlg_blocker"))
                     .order(egui::Order::Foreground)
@@ -618,7 +618,9 @@ impl App {
                         ui.allocate_rect(full, Sense::click_and_drag());
                     });
             }
-            let closed = crate::dialogs::draw(self, ctx, &mut dlg, rect, is_top);
+            // 紧凑模式窗口里只有对话框，不需要遮挡层（遮挡层会抢输入）
+            let compact = self.compact;
+            let closed = crate::dialogs::draw(self, ctx, &mut dlg, rect, is_top, compact);
             self.dialogs[i] = dlg;
             if closed && is_top {
                 close_top = true;

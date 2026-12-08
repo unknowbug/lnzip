@@ -1,3 +1,13 @@
+lnzip (1.2.2-1) unstable; urgency=medium
+
+  * 修标题栏拖动：原来依赖 ViewportCommand::StartDrag（窗口管理器的
+    _NET_WM_MOVERESIZE），在 Deepin 上只有极小的区域能拖动。改为自己记下按下
+    时的指针与窗口位置，按位移发送 OuterPosition，整条标题栏都能拖。
+  * 轻量面板不再创建点击遮挡层（窗口里只有对话框，遮挡层反而抢输入），
+    按钮点击更可靠。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Mon, 08 Dec 2026 21:40:00 +0800
+
 lnzip (1.2.1-1) unstable; urgency=medium
 
   * 修复轻量解压面板把后续对话框挤变形的问题：小窗现在跟随当前对话框尺寸

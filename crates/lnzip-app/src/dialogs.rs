@@ -72,7 +72,14 @@ pub fn button_row_rect(rect: Rect) -> Rect {
 }
 
 /// 总调度：画一个对话框。返回是否关闭。
-pub fn draw(app: &mut App, ctx: &egui::Context, dlg: &mut Dialog, rect: Rect, top: bool) -> bool {
+pub fn draw(
+    app: &mut App,
+    ctx: &egui::Context,
+    dlg: &mut Dialog,
+    rect: Rect,
+    top: bool,
+    compact: bool,
+) -> bool {
     if !top {
         // 被遮挡的对话框只画外框（保持栈的视觉层次）
         let mut dummy_ui = egui::Ui::new(
@@ -87,6 +94,7 @@ pub fn draw(app: &mut App, ctx: &egui::Context, dlg: &mut Dialog, rect: Rect, to
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         return true;
     }
+    let _ = compact;
     match dlg {
         Dialog::Add(d) => crate::dialogs_add::draw(app, ctx, d, rect),
         Dialog::Extract(d) => crate::dialogs_extract::draw(app, ctx, d, rect),
