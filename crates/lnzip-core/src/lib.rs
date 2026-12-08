@@ -2,9 +2,11 @@
 
 pub mod model;
 pub mod seven;
+pub mod zipfix;
 
 pub use model::*;
 pub use seven::*;
+pub use zipfix::{analyze as zip_analyze, repair_to as zip_repair_to, ZipFix};
 
 /// 库版本号，供「关于」对话框展示。
 pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");

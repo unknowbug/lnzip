@@ -1,4 +1,4 @@
-.TH LNZIP 1 "2026-12-08" "lnzip 1.0.1" "User Commands"
+.TH LNZIP 1 "2026-12-08" "lnzip 1.1.0" "User Commands"
 .SH NAME
 lnzip \- WinRAR 风格归档管理器（7z 内核）
 .SH SYNOPSIS
@@ -14,6 +14,12 @@ lnzip \- WinRAR 风格归档管理器（7z 内核）
 .BR 7z (1)
 子进程完成，程序自身不实现任何压缩算法。
 .SH OPTIONS
+.TP
+.B \-\-zip-info \fI档案\fR
+分析该文件是否为「ZIP 与其它数据拼接」并打印判定（不启动界面）。
+.TP
+.B \-\-zip-repair \fI档案\fR [\fI输出\fR]
+解析拼接结构并生成一份合法 ZIP（默认写到同目录 \fI档案名.fixed.zip\fR）。
 .TP
 .I 路径
 启动目录；若给的是档案则直接打开并列举内容。

@@ -9,7 +9,7 @@ use lnzip_core::model::{format_bytes_compact, format_bytes_grouped};
 use lnzip_core::seven::{AddOptions, Event, ExtractOptions, SevenZip};
 
 use crate::menus::Act;
-use crate::state::{cmp_rows, AddPost, App, ArchiveView, Dialog, PendingExtract, PostAction, Row, Task, TaskEvent, TaskKind};
+use crate::state::{cmp_rows, AddPost, App, ArchiveView, Dialog, PendingExtract, PostAction, Row, Task, TaskEvent, TaskKind, ZipAction};
 use crate::sys;
 
 impl App {
@@ -497,6 +497,7 @@ impl App {
             list_result: None,
             add_post: AddPost::default(),
             estimate: None,
+            zipfix_out: None,
         });
     }
 
@@ -526,6 +527,9 @@ impl App {
                 }
                 Ok(TaskEvent::Estimate(total, rows)) => {
                     task.estimate = Some((total, rows));
+                }
+                Ok(TaskEvent::ZipFixed(path)) => {
+                    task.zipfix_out = Some(path);
                 }
                 Ok(TaskEvent::Done(r)) => {
                     done = Some(r);
@@ -559,6 +563,7 @@ impl App {
         let used_password = task.used_password.clone();
         let list_result = task.list_result.clone();
         let estimate = task.estimate.clone();
+        let zipfix_out = task.zipfix_out.clone();
         let add_post = task.add_post.clone();
 
         let cancelled = task.cancel.load(Ordering::SeqCst);
@@ -595,7 +600,11 @@ impl App {
                         self.list.sel.clear();
                         self.list.focus = 0;
                         self.list.scroll = 0.0;
-                        self.msg = if code == 1 { "完成，但有警告".to_string() } else { String::new() };
+                        self.msg = if code == 1 {
+                            "完成，但有警告".to_string()
+                        } else {
+                            self.zipfix_note.take().unwrap_or_default()
+                        };
                     } else {
                         self.msg = "列举失败".to_string();
                     }
@@ -646,6 +655,42 @@ impl App {
                     self.msg = "测试完成，压缩文件没有错误".to_string();
                     self.message("测试", "测试完成，没有发现错误。");
                 }
+                TaskKind::ZipFix => {
+                    match zipfix_out {
+                        Some(fixed) => {
+                            // 修复成功：接着做原先要做的事
+                            match self.pending_zip_action.take() {
+                                Some(ZipAction::List(orig)) => {
+                                    self.zipfix_note = Some(format!(
+                                        "已自动修复拼接 ZIP（原档 {}），下面是修复副本的内容",
+                                        orig.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()
+                                    ));
+                                    self.start_list_archive(fixed, vec![String::new()]);
+                                }
+                                Some(ZipAction::Extract(pe)) => {
+                                    self.msg = "已修复拼接 ZIP，继续解压".to_string();
+                                    self.pending_extract = Some((*pe).clone());
+                                    self.spawn_extract(
+                                        fixed,
+                                        pe.dest.clone(),
+                                        pe.names.clone(),
+                                        pe.opts.clone(),
+                                        pe.open_after,
+                                    );
+                                }
+                                None => self.msg = "已生成修复副本".to_string(),
+                            }
+                        }
+                        None => {
+                            self.msg = "不是拼接 ZIP，无法自动修复".to_string();
+                            self.message(
+                                "Lnzip",
+                                "该文件既不是可读的 ZIP，也没有检测到可修复的拼接结构。\n\
+                                 可能已损坏或下载不完整。",
+                            );
+                        }
+                    }
+                }
                 TaskKind::Estimate => {
                     self.msg = "估计完成".to_string();
                     if let Some((total, rows)) = estimate {
@@ -671,6 +716,11 @@ impl App {
                 // 否则加密档案解压失败只会弹一句无用的 ERROR（实测踩到）。
                 if looks_like_password_error(&log) {
                     self.prompt_password(kind, archive_path.clone());
+                } else if lnzip_core::zipfix::looks_like_zip_error(&log)
+                    && archive_path.is_some()
+                    && self.try_zip_fix(kind, archive_path.clone(), &log)
+                {
+                    // 已派发修复任务，等它的结果
                 } else {
                     self.msg = "操作失败".to_string();
                     self.message("Lnzip", &format!("7z 返回错误：\n{log}"));
@@ -679,6 +729,10 @@ impl App {
             Err(e) => {
                 if looks_like_password_error(&e) {
                     self.prompt_password(kind, archive_path.clone());
+                } else if lnzip_core::zipfix::looks_like_zip_error(&e)
+                    && archive_path.is_some()
+                    && self.try_zip_fix(kind, archive_path.clone(), &e)
+                {
                 } else if e == "已取消" {
                     self.msg = "操作已取消".to_string();
                 } else {
@@ -780,6 +834,64 @@ impl App {
                 let _ = tx.send(TaskEvent::Done(Ok(0)));
             },
         );
+    }
+
+    /// ZIP 拼接失败：派发「分析 + 生成修复副本」任务，成功后自动继续原动作。
+    /// 返回 true 表示已接管这次失败（不要弹错误框）。
+    fn try_zip_fix(&mut self, kind: TaskKind, archive_path: Option<PathBuf>, log: &str) -> bool {
+        let Some(src) = archive_path else { return false };
+        // 先做一次快速判定（尾部窗口扫描，O(1)）；不成立就别浪费用户时间
+        let quick = match lnzip_core::zipfix::analyze(&src) {
+            Ok(v) => v,
+            Err(_) => return false,
+        };
+        let Some(fix) = quick else { return false };
+        let _ = log;
+        let desc = fix.describe();
+        let hint = fix.hint().to_string();
+
+        // 记下修复后要继续做的事
+        self.pending_zip_action = Some(match kind {
+            TaskKind::Extract => match self.pending_extract.clone() {
+                Some(pe) => ZipAction::Extract(Box::new(pe)),
+                None => ZipAction::List(src.clone()),
+            },
+            _ => ZipAction::List(src.clone()),
+        });
+
+        let cache = crate::sys::zipfix_cache_dir();
+        let _ = std::fs::create_dir_all(&cache);
+        let out = cache.join(format!(
+            "{}-{}.zip",
+            src.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "fixed".into()),
+            short_hash(&src.display().to_string())
+        ));
+
+        self.spawn_task(
+            TaskKind::ZipFix,
+            src.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
+            0,
+            PostAction::None,
+            Vec::new(),
+            Some(src.clone()),
+            None,
+            move |_seven, _cancel, tx: Sender<TaskEvent>| {
+                let _ = tx.send(TaskEvent::Log(format!("{desc}（{hint}）")));
+                match lnzip_core::zipfix::repair_to(&src, &out) {
+                    Ok(Some(_)) => {
+                        let _ = tx.send(TaskEvent::ZipFixed(out.clone()));
+                        let _ = tx.send(TaskEvent::Done(Ok(0)));
+                    }
+                    Ok(None) => {
+                        let _ = tx.send(TaskEvent::Done(Err("不是拼接 ZIP".into())));
+                    }
+                    Err(e) => {
+                        let _ = tx.send(TaskEvent::Done(Err(e.to_string())));
+                    }
+                }
+            },
+        );
+        true
     }
 
     /// 需要口令：弹「输入密码」，并按任务类型带上重试范围
@@ -1143,6 +1255,16 @@ pub fn looks_like_password_error(s: &str) -> bool {
         || l.contains("password is incorrect")
         || l.contains("data error in encrypted file")
         || l.contains("密码")
+}
+
+/// 路径 → 短哈希（稳定，用于修复副本命名）
+fn short_hash(s: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in s.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x100_0000_01b3);
+    }
+    format!("{h:016x}")
 }
 
 fn dir_bytes(p: &Path) -> u64 {

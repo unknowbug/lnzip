@@ -27,6 +27,17 @@ pub fn config_dir() -> PathBuf {
     home().join(".config/lnzip")
 }
 
+/// ZIP 修复副本目录（缓存，可随时删）
+pub fn zipfix_cache_dir() -> PathBuf {
+    if let Some(x) = std::env::var_os("XDG_CACHE_HOME") {
+        let p = PathBuf::from(x);
+        if !p.as_os_str().is_empty() {
+            return p.join("lnzip/fixed");
+        }
+    }
+    home().join(".cache/lnzip/fixed")
+}
+
 pub fn config_path() -> PathBuf {
     config_dir().join("lnzip.ini")
 }

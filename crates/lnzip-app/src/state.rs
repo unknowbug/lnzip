@@ -228,6 +228,7 @@ pub struct EstimateRow {
 pub enum TaskKind {
     List,
     Estimate,
+    ZipFix,
     Add,
     Extract,
     Test,
@@ -239,6 +240,7 @@ impl TaskKind {
         match self {
             TaskKind::List => "正在扫描压缩文件内容",
             TaskKind::Estimate => "正在估计压缩率",
+            TaskKind::ZipFix => "正在分析/修复 ZIP 拼接",
             TaskKind::Add => "正在创建压缩文件",
             TaskKind::Extract => "正在解压",
             TaskKind::Test => "正在测试压缩文件",
@@ -256,6 +258,8 @@ pub enum TaskEvent {
     Listing(PathBuf, lnzip_core::model::Listing, Option<String>),
     /// 「估计」结果
     Estimate(u64, Vec<EstimateRow>),
+    /// ZIP 修复完成（修复副本路径）
+    ZipFixed(PathBuf),
     Done(Result<i32, String>),
 }
 
@@ -264,6 +268,13 @@ pub enum TaskEvent {
 pub struct AddPost {
     pub delete_sources: Vec<PathBuf>,
     pub test_after: bool,
+}
+
+/// ZIP 修复完成后要继续的动作
+#[derive(Clone, Debug)]
+pub enum ZipAction {
+    List(PathBuf),
+    Extract(Box<PendingExtract>),
 }
 
 /// 等待重试的解压参数（输入密码后按原范围重试，不能丢选中项与覆盖策略）
@@ -314,6 +325,8 @@ pub struct Task {
     pub archive_existed: bool,
     /// 「估计」的结果：输入总量 + 各压缩方式的试算
     pub estimate: Option<(u64, Vec<EstimateRow>)>,
+    /// ZIP 修复产物路径
+    pub zipfix_out: Option<PathBuf>,
 }
 
 impl Task {
@@ -451,6 +464,10 @@ pub struct App {
     pub pending_extract_for: Option<PathBuf>,
     /// 待写入剪贴板的文本（在 update 末尾 flush）
     pub clipboard: Option<String>,
+    /// ZIP 拼接失败后，修复完要接着做的事
+    pub pending_zip_action: Option<crate::state::ZipAction>,
+    /// 修复说明，等下一次列表完成后写进状态栏（否则会被列表流程覆盖）
+    pub zipfix_note: Option<String>,
     /// 二级弹出（最近档案 / 文件列表 / 查看）
     pub submenu: Option<(usize, Vec<(lnzip_ui::widgets::MenuItem, crate::menus::Act)>)>,
     pub dialogs: Vec<Dialog>,
@@ -497,6 +514,8 @@ impl App {
             ctx_menu: None,
             pending_extract_for: None,
             clipboard: None,
+            pending_zip_action: None,
+            zipfix_note: None,
             submenu: None,
             dialogs: Vec::new(),
             task: None,

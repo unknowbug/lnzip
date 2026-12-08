@@ -52,11 +52,10 @@ pub struct EnterPassword {
     pub drop_open: bool,
 }
 
-/// 下拉里的一项
+/// 下拉里的一项：要么是密码管理器里的条目，要么是本次会话用过的口令
 enum PwPick {
     Stored(usize),
     Recent(usize),
-    Manage,
 }
 
 impl EnterPassword {
@@ -66,7 +65,7 @@ impl EnterPassword {
             retry,
             pw: String::new(),
             show: false,
-            save_to_manager: false,
+            save_to_manager: true,
             error,
             focus_once: true,
             drop_open: false,
@@ -202,27 +201,41 @@ pub fn draw_enter(app: &mut App, ctx: &egui::Context, d: &mut EnterPassword, rec
 
     // 口令下拉层（在选择之后处理，避免借用冲突）
     if d.drop_open {
-        let items: Vec<(w::MenuItem, PwPick)> = {
-            let mut v: Vec<(w::MenuItem, PwPick)> = Vec::new();
-            for (i, e) in app.pw.entries.iter().enumerate() {
-                let label = format!(
-                    "{}    {}",
-                    if e.desc.is_empty() { "（无描述）" } else { &e.desc },
-                    crate::passwords::PasswordStore::mask(&e.password)
-                );
-                v.push((w::MenuItem::item(label, "密码管理器"), PwPick::Stored(i)));
-            }
-            if !app.pw.recent.is_empty() {
-                if !v.is_empty() {
-                    v.push((w::MenuItem::sep(), PwPick::Manage));
+        let items: Vec<(w::MenuItem, Option<PwPick>)> = {
+            let mut v: Vec<(w::MenuItem, Option<PwPick>)> = Vec::new();
+            if app.pw.entries.is_empty() && app.pw.recent.is_empty() {
+                v.push((
+                    w::MenuItem::disabled("（还没有记录密码：勾选下面的选项即可保存）"),
+                    None,
+                ));
+            } else {
+                // 已记录的密码：一条一行，描述 + 掩码
+                for (i, e) in app.pw.entries.iter().enumerate() {
+                    let label = format!(
+                        "{}    {}",
+                        if e.desc.is_empty() { "（无描述）" } else { &e.desc },
+                        crate::passwords::PasswordStore::mask(&e.password)
+                    );
+                    let mut it = w::MenuItem::item(label, "");
+                    if !e.used_for.is_empty() {
+                        it = it.with_accel(e.used_for.clone());
+                    }
+                    v.push((it, Some(PwPick::Stored(i))));
                 }
+                // 本次会话用过的口令（未记录到管理器的）
+                let mut added_sep = false;
                 for (i, p) in app.pw.recent.iter().enumerate() {
-                    let label = format!("最近使用    {}", crate::passwords::PasswordStore::mask(p));
-                    v.push((w::MenuItem::item(label, ""), PwPick::Recent(i)));
+                    if app.pw.entries.iter().any(|e| &e.password == p) {
+                        continue;
+                    }
+                    if !added_sep && !v.is_empty() {
+                        v.push((w::MenuItem::sep(), None));
+                        added_sep = true;
+                    }
+                    let label = format!("本次用过    {}", crate::passwords::PasswordStore::mask(p));
+                    v.push((w::MenuItem::item(label, ""), Some(PwPick::Recent(i))));
                 }
             }
-            v.push((w::MenuItem::sep(), PwPick::Manage));
-            v.push((w::MenuItem::item("管理密码…", ""), PwPick::Manage));
             v
         };
         let labels: Vec<w::MenuItem> = items.iter().map(|(m, _)| m.clone()).collect();
@@ -256,17 +269,19 @@ pub fn draw_enter(app: &mut App, ctx: &egui::Context, d: &mut EnterPassword, rec
                 picked = w::menu_popup_owned(ui, panel, &labels, hot);
             });
         if let Some(i) = picked {
-            match &items[i].1 {
-                PwPick::Stored(k) => d.pw = app.pw.entries[*k].password.clone(),
-                PwPick::Recent(k) => d.pw = app.pw.recent[*k].clone(),
-                PwPick::Manage => {
+            match items.get(i).and_then(|(_, k)| k.as_ref()) {
+                Some(PwPick::Stored(k)) => {
+                    d.pw = app.pw.entries[*k].password.clone();
+                    d.error = None;
                     d.drop_open = false;
-                    app.open_password_manager();
-                    return false;
                 }
+                Some(PwPick::Recent(k)) => {
+                    d.pw = app.pw.recent[*k].clone();
+                    d.error = None;
+                    d.drop_open = false;
+                }
+                None => {}
             }
-            d.error = None;
-            d.drop_open = false;
         }
         // 点面板外关闭（打开的那一帧跳过）
         if !just_opened {

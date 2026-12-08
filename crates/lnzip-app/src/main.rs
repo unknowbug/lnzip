@@ -21,6 +21,53 @@ use lnzip_core::seven::SevenZip;
 
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+
+    // 诊断/脚本用：ZIP 拼接分析与修复（无需 GUI）
+    //   lnzip --zip-info <档案>
+    //   lnzip --zip-repair <档案> [输出路径]
+    if let Some(idx) = args.iter().position(|a| a == "--zip-info" || a == "--zip-repair") {
+        let path = match args.get(idx + 1) {
+            Some(p) => std::path::PathBuf::from(p),
+            None => {
+                eprintln!("用法: lnzip --zip-info <档案> | lnzip --zip-repair <档案> [输出]");
+                std::process::exit(2);
+            }
+        };
+        match lnzip_core::zipfix::analyze(&path) {
+            Ok(Some(fix)) => {
+                println!("形态: {}", match fix {
+                    lnzip_core::zipfix::ZipFix::Prefixed(_) => "ZIP 在末尾（前面有附加数据）",
+                    lnzip_core::zipfix::ZipFix::Trailing(_) => "ZIP 在前（尾部有附加数据）",
+                });
+                println!("附加数据: {}", fix.hint());
+                println!("判定: {}", fix.describe());
+            }
+            Ok(None) => println!("未检测到拼接（按普通档案处理）"),
+            Err(e) => {
+                eprintln!("分析失败: {e}");
+                std::process::exit(1);
+            }
+        }
+        if args[idx] == "--zip-repair" {
+            let out = args
+                .get(idx + 2)
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| {
+                    let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                    path.with_file_name(format!("{stem}.fixed.zip"))
+                });
+            match lnzip_core::zipfix::repair_to(&path, &out) {
+                Ok(Some(_)) => println!("已生成修复副本: {}", out.display()),
+                Ok(None) => println!("无需修复"),
+                Err(e) => {
+                    eprintln!("修复失败: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        return Ok(());
+    }
+
     // 启动目录 / 启动档案
     let mut start_dir = sys::default_start_dir();
     let mut open: Option<PathBuf> = None;
