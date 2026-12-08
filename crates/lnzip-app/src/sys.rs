@@ -484,6 +484,15 @@ impl Settings {
                 "extract_flat" => s.extract_flat = v != "0",
                 "extract_overwrite" => s.extract_overwrite = v.parse().unwrap_or(0),
                 "pos_set" => s.pos_set = v != "0",
+                "pos_compact_set" => s.pos_compact_set = v != "0",
+                "pos_compact" => {
+                    let mut it = v.split(',');
+                    if let (Some(x), Some(y)) = (it.next(), it.next()) {
+                        if let (Ok(x), Ok(y)) = (x.parse(), y.parse()) {
+                            s.pos_compact = [x, y];
+                        }
+                    }
+                }
                 "pos" => {
                     let mut it = v.split(',');
                     if let (Some(x), Some(y)) = (it.next(), it.next()) {
@@ -566,6 +575,8 @@ impl Settings {
         out.push_str(&format!("extract_overwrite={}\n", self.extract_overwrite));
         out.push_str(&format!("pos={:.0},{:.0}\n", self.pos[0], self.pos[1]));
         out.push_str(&format!("pos_set={}\n", self.pos_set as u8));
+        out.push_str(&format!("pos_compact={:.0},{:.0}\n", self.pos_compact[0], self.pos_compact[1]));
+        out.push_str(&format!("pos_compact_set={}\n", self.pos_compact_set as u8));
         out.push_str(&format!("add_format={}\n", self.add_format));
         out.push_str(&format!("add_level={}\n", self.add_level));
         out.push_str(&format!("add_volume={}\n", self.add_volume));

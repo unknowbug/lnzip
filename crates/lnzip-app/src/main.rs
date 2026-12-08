@@ -118,30 +118,62 @@ fn main() -> eframe::Result<()> {
             // ② 否则放到**鼠标指针所在那块屏**的正中（用户要求：鼠标在哪个显示器，
             //    窗口就出现在哪个显示器）；
             // ③ 再不行才退回 X 原点。
+            let compact_start = extract_mode || extract_here;
             let monitors = sys::monitor_rects();
-            let saved_ok = app.settings.pos_set
-                && monitors.iter().any(|(mx, my, mw, mh)| {
-                    app.settings.pos[0] >= *mx
-                        && app.settings.pos[0] < *mx + *mw
-                        && app.settings.pos[1] >= *my
-                        && app.settings.pos[1] < *my + *mh
-                });
-            let (px, py) = if saved_ok {
-                (app.settings.pos[0], app.settings.pos[1])
+            // 紧凑面板与主窗口各记一套位置：右键解压是独立窗口，不该覆盖主窗口的位置
+            let (saved_pos, saved_set) = if compact_start {
+                (app.settings.pos_compact, app.settings.pos_compact_set)
             } else {
-                match sys::monitor_under_pointer() {
+                (app.settings.pos, app.settings.pos_set)
+            };
+            let (want_w, want_h) = if compact_start {
+                (480.0f32, 410.0f32)
+            } else {
+                (app.settings.win[0], app.settings.win[1])
+            };
+            // 规则（用户口径）：**窗口跟着鼠标所在这块屏**。
+            // 若记住的位置正好也在指针所在的那块屏上，就沿用（记住你在该屏摆的位置）；
+            // 否则把窗口居中到指针所在那块屏。
+            let ptr = sys::pointer_global();
+            let mon_at_ptr = ptr.and_then(|(px, py)| {
+                monitors
+                    .iter()
+                    .find(|(mx, my, mw, mh)| {
+                        px >= *mx && px < *mx + *mw && py >= *my && py < *my + *mh
+                    })
+                    .copied()
+            });
+            let target_mon = mon_at_ptr.or_else(|| monitors.first().copied());
+            let saved_on_target = match (saved_set, target_mon) {
+                (true, Some((mx, my, mw, mh))) => {
+                    saved_pos[0] >= mx
+                        && saved_pos[0] < mx + mw
+                        && saved_pos[1] >= my
+                        && saved_pos[1] < my + mh
+                }
+                _ => false,
+            };
+            let (px, py) = if saved_on_target {
+                (saved_pos[0], saved_pos[1])
+            } else {
+                match target_mon {
                     Some((mx, my, mw, mh)) => (
-                        mx + ((mw - app.settings.win[0]) / 2.0).max(0.0),
-                        my + ((mh - app.settings.win[1]) / 2.0).max(0.0),
+                        mx + ((mw - want_w) / 2.0).max(0.0),
+                        my + ((mh - want_h) / 2.0).max(0.0),
                     ),
-                    None => (app.settings.pos[0], app.settings.pos[1]),
+                    None => (saved_pos[0], saved_pos[1]),
                 }
             };
             app.pending_pos.set(Some((px, py)));
             // 立刻记进设置：这样即使这次是"首次启动自动居中"，
             // 下次也会沿用这个位置，而不是每次都重新算。
-            app.settings.pos = [px, py];
-            app.settings.pos_set = true;
+            if compact_start {
+                app.settings.pos_compact = [px, py];
+                app.settings.pos_compact_set = true;
+            } else {
+                app.settings.pos = [px, py];
+                app.settings.pos_set = true;
+            }
             app.settings.save(&sys::config_path());
             if extract_mode || extract_here {
                 app.compact = true;

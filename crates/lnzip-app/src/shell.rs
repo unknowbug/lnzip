@@ -36,11 +36,20 @@ impl eframe::App for App {
         // 位置变化超过 4px 且距上次写盘 ≥1s 就写一次，最多每秒几百字节。
         if let Some(r) = ctx.input(|i| i.viewport().outer_rect) {
             let (x, y) = (r.min.x, r.min.y);
-            let moved = (x - self.settings.pos[0]).abs() > 4.0
-                || (y - self.settings.pos[1]).abs() > 4.0;
+            let (old, _) = if self.compact {
+                (self.settings.pos_compact, self.settings.pos_compact_set)
+            } else {
+                (self.settings.pos, self.settings.pos_set)
+            };
+            let moved = (x - old[0]).abs() > 4.0 || (y - old[1]).abs() > 4.0;
             if moved {
-                self.settings.pos = [x, y];
-                self.settings.pos_set = true;
+                if self.compact {
+                    self.settings.pos_compact = [x, y];
+                    self.settings.pos_compact_set = true;
+                } else {
+                    self.settings.pos = [x, y];
+                    self.settings.pos_set = true;
+                }
                 let now = std::time::Instant::now();
                 if now.duration_since(self.pos_saved_at.get()).as_millis() > 1000 {
                     self.pos_saved_at.set(now);

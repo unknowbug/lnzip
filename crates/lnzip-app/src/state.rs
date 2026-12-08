@@ -368,6 +368,9 @@ pub struct Settings {
     /// 上次退出时的窗口位置（屏幕坐标）；pos_set=false 表示还没记录过
     pub pos: [f32; 2],
     pub pos_set: bool,
+    /// 轻量面板（右键解压）的位置，与主窗口分开记，互不覆盖
+    pub pos_compact: [f32; 2],
+    pub pos_compact_set: bool,
     /// 压缩框：格式 / 压缩方式 / 分卷 / 更新方式 / 方法 / 字典 下标
     pub add_format: usize,
     pub add_level: usize,
@@ -405,6 +408,8 @@ impl Default for Settings {
             extract_overwrite: 0,
             pos: [0.0, 0.0],
             pos_set: false,
+            pos_compact: [0.0, 0.0],
+            pos_compact_set: false,
             add_format: 0,
             add_level: 3,
             add_volume: 0,
