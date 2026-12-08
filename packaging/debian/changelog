@@ -1,3 +1,11 @@
+lnzip (1.3.14-1) UNRELEASED; urgency=medium
+
+  * 进度对话框补上 WinRAR 那样的**黑底条目区**：滚动显示最近处理的 4 个条目，
+    最新一条高亮（等宽 11px）。进度框高度 168 → 216。
+  * 修 unrar 横幅行 "Extracting from …" 被当成条目名显示成 "from"。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Tue, 09 Dec 2026 06:40:00 +0800
+
 lnzip (1.3.13-1) unstable; urgency=medium
 
   * 新增窗口模块（`crates/lnzip-app/src/window.rs`）：窗口定位、标题栏拖动、

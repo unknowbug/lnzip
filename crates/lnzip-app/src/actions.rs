@@ -697,6 +697,7 @@ impl App {
             target,
             pct: 0,
             item: String::new(),
+            recent: Vec::new(),
             log: Vec::new(),
             cancel,
             rx,
@@ -730,6 +731,12 @@ impl App {
                     task.pct = p;
                 }
                 Ok(TaskEvent::Item(i)) => {
+                    if task.recent.last().map(|l| l != &i).unwrap_or(true) {
+                        task.recent.push(i.clone());
+                        if task.recent.len() > 200 {
+                            task.recent.remove(0);
+                        }
+                    }
                     task.item = i;
                 }
                 Ok(TaskEvent::Log(l)) => {

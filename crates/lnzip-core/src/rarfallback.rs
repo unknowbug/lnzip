@@ -299,6 +299,10 @@ fn emit<F: FnMut(Event)>(line: &[u8], last_pct: &mut u32, cb: &mut F) {
             }
         }
     }
+    // "Extracting from /x/y.rar" 是横幅行，不是条目名
+    if t.starts_with("Extracting from") {
+        return;
+    }
     if t.starts_with("Extracting") || t.starts_with("...") {
         let name = t.split_whitespace().nth(1).unwrap_or("").to_string();
         if !name.is_empty() {

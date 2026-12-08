@@ -301,6 +301,8 @@ pub struct Task {
     pub target: String,
     pub pct: u32,
     pub item: String,
+    /// 最近处理过的条目（黑区里滚动显示，最多保留 200 条）
+    pub recent: Vec<String>,
     pub log: Vec<String>,
     pub cancel: Arc<AtomicBool>,
     pub rx: Receiver<TaskEvent>,
