@@ -3,6 +3,7 @@
 pub mod model;
 pub mod seven;
 pub mod zipfix;
+pub mod collide;
 pub mod zipmethod;
 pub mod rarfallback;
 

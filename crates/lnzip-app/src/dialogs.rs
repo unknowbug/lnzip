@@ -139,6 +139,7 @@ pub fn draw(
         Dialog::Info(d) => crate::dialogs_misc::draw_info(app, ctx, d, rect),
         Dialog::Estimate(d) => crate::dialogs_misc::draw_estimate(app, ctx, d, rect),
         Dialog::About => crate::dialogs_misc::draw_about(app, ctx, rect),
+        Dialog::Overwrite(d) => crate::dialogs_misc::draw_overwrite(app, ctx, d, rect),
         Dialog::Options(d) => crate::dialogs_misc::draw_options(app, ctx, d, rect),
         Dialog::Find(d) => crate::dialogs_misc::draw_find(app, ctx, d, rect),
         Dialog::Message(d) => crate::dialogs_misc::draw_message(app, ctx, d, rect),

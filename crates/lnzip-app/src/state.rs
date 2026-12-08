@@ -295,6 +295,16 @@ pub enum PostAction {
     OpenDir(PathBuf),
 }
 
+/// 覆盖确认（WinRAR 的「询问覆盖」）：真正的冲突才问，目录同名合并不问。
+pub struct OverwriteAsk {
+    pub archive: PathBuf,
+    pub dest: PathBuf,
+    pub names: Vec<String>,
+    pub opts: lnzip_core::seven::ExtractOptions,
+    pub open_after: bool,
+    pub items: Vec<lnzip_core::collide::Collision>,
+}
+
 pub struct Task {
     pub kind: TaskKind,
     pub title: String,
@@ -445,6 +455,7 @@ pub enum Dialog {
     Info(Box<crate::dialogs_misc::InfoDialog>),
     Estimate(Box<crate::dialogs_misc::EstimateDialog>),
     About,
+    Overwrite(Box<OverwriteAsk>),
     Options(Box<crate::dialogs_misc::OptionsDialog>),
     Find(Box<crate::dialogs_misc::FindDialog>),
     Message(Box<crate::dialogs_misc::MessageBox>),
@@ -463,6 +474,7 @@ impl Dialog {
             Dialog::Info(_) => "信息",
             Dialog::Estimate(_) => "估计压缩",
             Dialog::About => "关于 Lnzip",
+            Dialog::Overwrite(_) => "覆盖确认",
             Dialog::Options(_) => "设置",
             Dialog::Find(_) => "查找",
             Dialog::Message(m) => &m.title,
@@ -481,6 +493,7 @@ impl Dialog {
             Dialog::Info(_) => egui::vec2(420.0, 286.0),
             Dialog::Estimate(_) => egui::vec2(470.0, 316.0),
             Dialog::About => egui::vec2(430.0, 268.0),
+            Dialog::Overwrite(_) => egui::vec2(470.0, 250.0),
             Dialog::Options(_) => egui::vec2(430.0, 300.0),
             Dialog::Find(_) => egui::vec2(380.0, 168.0),
             Dialog::Message(m) => egui::vec2(380.0, m.height),

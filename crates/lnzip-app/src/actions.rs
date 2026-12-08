@@ -294,10 +294,47 @@ impl App {
         //    绝不"解到一半失败"在目标目录留下残骸。
         // ② 路径冲突先验：计划写出的文件若与目标里已有的**目录**同名（或反之），
         //    这种冲突无法靠覆盖解决，提前拒绝并指出具体路径。
-        let dest = match self.preflight_extract_into(&archive, &dest, &names, &opts) {
+        let (dest, listed) = match self.preflight_extract_into(&archive, &dest, &names, &opts) {
             Some(d) => d,
             None => return,
         };
+
+        // 「询问覆盖」要真的问：只有文件同名、或文件↔目录撞名才问；
+        // 目录同名直接合并（WinRAR 也是这么干的）。
+        if matches!(opts.overwrite, lnzip_core::seven::Overwrite::Ask) {
+            let entries: Vec<(String, bool)> = {
+                let from_archive: Vec<(String, bool)> = if !listed.is_empty() {
+                    listed.clone()
+                } else {
+                    self.archive
+                        .as_ref()
+                        .map(|a| a.entries.iter().map(|e| (e.name.clone(), e.is_dir)).collect())
+                        .unwrap_or_default()
+                };
+                if from_archive.is_empty() {
+                    names.iter().map(|n| (n.clone(), false)).collect()
+                } else if names.is_empty() {
+                    from_archive
+                } else {
+                    from_archive
+                        .into_iter()
+                        .filter(|(n, _)| names.iter().any(|x| x == n))
+                        .collect()
+                }
+            };
+            let items = lnzip_core::collide::find(&dest, &entries);
+            if !items.is_empty() {
+                self.push_dialog(Dialog::Overwrite(Box::new(crate::state::OverwriteAsk {
+                    archive,
+                    dest,
+                    names,
+                    opts,
+                    open_after,
+                    items,
+                })));
+                return;
+            }
+        }
 
         // RAR（尤其 RAR5 的 v6 方法）7-Zip 解不了，有 unrar 就直接用它
         let tool = if lnzip_core::rarfallback::looks_like_rar(&archive)
@@ -358,7 +395,8 @@ impl App {
         dest: &Path,
         names: &[String],
         opts: &ExtractOptions,
-    ) -> Option<PathBuf> {
+    ) -> Option<(PathBuf, Vec<(String, bool)>)> {
+        let mut listed: Vec<(String, bool)> = Vec::new();
         // ① 口令
         let is_rar = lnzip_core::rarfallback::looks_like_rar(archive);
         let pw_ok = if is_rar {
@@ -369,7 +407,10 @@ impl App {
             }
         } else if let Some(seven) = self.seven.clone() {
             match seven.list(archive, opts.password.as_deref()) {
-                Ok(_) => true,
+                Ok(l) => {
+                    listed = l.entries.iter().map(|e| (e.name.clone(), e.is_dir)).collect();
+                    true
+                }
                 Err(e) => {
                     let msg = e.to_string();
                     if looks_like_password_error(&msg) {
@@ -388,7 +429,7 @@ impl App {
             return None;
         }
 
-        Some(dest.to_path_buf())
+        Some((dest.to_path_buf(), listed))
     }
 
     /// `tool`: None = 7z；Some("unrar") = RAR 回退

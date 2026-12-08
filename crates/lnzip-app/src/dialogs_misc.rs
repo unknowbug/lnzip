@@ -323,6 +323,107 @@ fn font_font() -> egui::FontId {
     font()
 }
 
+/// 覆盖确认：只有真正解不了的冲突（文件↔目录）或文件同名才问，
+/// 目录同名直接合并不打扰用户。
+pub fn draw_overwrite(
+    app: &mut App,
+    ctx: &egui::Context,
+    d: &mut crate::state::OverwriteAsk,
+    rect: Rect,
+) -> bool {
+    let mut close = false;
+    let mut choice: Option<u8> = None; // 0=替换 1=自动重命名 2=跳过
+    let items = d.items.clone();
+
+    crate::dialogs::ui_at(ctx, egui::Id::unique(("ovwdlg", rect.left() as i32)), rect, |ui| {
+        let (body, x) = crate::dialogs::frame(ui, rect, "覆盖确认");
+        if x {
+            close = true;
+        }
+        let p = ui.painter().with_clip_rect(body);
+
+        let head = if items.len() == 1 {
+            "目标里已存在同名条目，如何处理？".to_string()
+        } else {
+            format!("目标里有 {} 个同名条目，如何处理？", items.len())
+        };
+        p.text(pos2(body.left() + 2.0, body.top() + 2.0), Align2::LEFT_TOP, head, font(), TEXT);
+
+        // 列表（最多 6 条，其余折叠）
+        let mut y = body.top() + 22.0;
+        for c in items.iter().take(6) {
+            let what = match c.kind {
+                lnzip_core::collide::Kind::FileFile => "文件同名",
+                lnzip_core::collide::Kind::FileOverDir => "目标同名是【目录】，替换会删除它",
+                lnzip_core::collide::Kind::DirOverFile => "目标同名是【文件】，替换会删除它",
+            };
+            let line = format!("{}    —  {what}", c.entry);
+            p.text(
+                pos2(body.left() + 12.0, y),
+                Align2::LEFT_TOP,
+                w::ellipsize(ui, &line, font(), body.width() - 16.0),
+                font(),
+                TEXT,
+            );
+            y += 16.0;
+        }
+        if items.len() > 6 {
+            p.text(
+                pos2(body.left() + 12.0, y),
+                Align2::LEFT_TOP,
+                format!("…另有 {} 个", items.len() - 6),
+                font(),
+                TEXT_DISABLED,
+            );
+        }
+
+        let row = crate::dialogs::button_row_rect(rect);
+        if let Some(i) = crate::dialogs::buttons(ui, row, &["替换", "自动重命名", "跳过", "取消"], Some(0)) {
+            match i {
+                0 => choice = Some(0),
+                1 => choice = Some(1),
+                2 => choice = Some(2),
+                _ => close = true,
+            }
+        }
+    });
+
+    if let Some(c) = choice {
+        // 替换：先删掉挡路的那几项（用户已在对话框里看到会删哪些）
+        if c == 0 {
+            for it in &d.items {
+                match it.kind {
+                    lnzip_core::collide::Kind::FileFile => {
+                        let _ = std::fs::remove_file(&it.path);
+                    }
+                    lnzip_core::collide::Kind::FileOverDir => {
+                        let _ = std::fs::remove_dir_all(&it.path);
+                    }
+                    lnzip_core::collide::Kind::DirOverFile => {
+                        let _ = std::fs::remove_file(&it.path);
+                    }
+                }
+            }
+        }
+        let mut opts = d.opts.clone();
+        opts.overwrite = match c {
+            0 => lnzip_core::seven::Overwrite::Overwrite,
+            1 => lnzip_core::seven::Overwrite::Rename,
+            _ => lnzip_core::seven::Overwrite::Skip,
+        };
+        app.spawn_extract_with(
+            d.archive.clone(),
+            d.dest.clone(),
+            d.names.clone(),
+            opts,
+            d.open_after,
+            None,
+        );
+        return true;
+    }
+    close
+}
+
 // ---------------------------------------------------------------------------
 // 估计压缩（WinRAR「估计」）：对同一批文件按不同压缩方式各压一次，报大小/压缩率/用时
 // ---------------------------------------------------------------------------
