@@ -56,7 +56,9 @@ jobs:
           # tag 事件下 checkout 是 detached HEAD，本地没有 main 分支，
           # 直接推 refs/heads/* 会变成「删光远程分支」。先把远端分支落成本地分支。
           git fetch --prune --tags origin '+refs/heads/*:refs/remotes/origin/*'
+          cur="$(git symbolic-ref -q --short HEAD || true)"   # push 到分支时 checkout 就停在 main 上
           for b in $(git for-each-ref --format='%(refname:strip=3)' refs/remotes/origin | grep -vx HEAD || true); do
+            if [ "$b" = "$cur" ]; then continue; fi          # 正在使用的分支不能 -f，会报 worktree 占用
             git branch -f "$b" "refs/remotes/origin/$b"
           done
           echo "将镜像的分支：$(git for-each-ref --format='%(refname:short)' refs/heads | tr '\n' ' ')"
