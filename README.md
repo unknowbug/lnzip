@@ -204,6 +204,25 @@ lnzip --extract-here 档案.zip   # 连面板都不弹：直接解到档案所�
 MIT，见 [LICENSE](LICENSE)。本项目不含 WinRAR 的图标/字体等任何闭源资源，
 界面图标为矢量自绘复刻。
 
+## 镜像同步到 GitCode
+
+仓库同时镜像在 GitCode：<https://gitcode.com/xiao19881026/lnzip>。
+
+```bash
+scripts/sync-gitcode.sh --dry-run     # 先看会推哪些 refs
+scripts/sync-gitcode.sh               # 镜像推送（branches + tags，与本地完全一致）
+```
+
+认证二选一（脚本自动探测）：
+
+| 方式 | 配置 |
+|---|---|
+| SSH（推荐） | `~/.ssh/id_ed25519.pub` 贴到 GitCode → 设置 → SSH 公钥 |
+| 令牌 | `export GITCODE_USER=<用户名> GITCODE_TOKEN=<访问令牌>` |
+
+脚本用 `git push --mirror`，远程多出来的分支/tag 会被删除（镜像语义）；
+令牌只出现在当次 push 的命令行，不写入 `.git/config`。
+
 ## 文档索引
 
 - 架构与判据：`.investigations/000-架构设计/架构设计.md`
