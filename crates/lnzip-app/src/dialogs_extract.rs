@@ -105,10 +105,10 @@ impl ExtractDialog {
         Self {
             archive,
             dest: dest.display().to_string(),
-            overwrite_idx: 0,
+            overwrite_idx: app.settings.extract_overwrite.min(OVERWRITES.len() - 1),
             show_files: false,
-            open_after: true,
-            flat: false,
+            open_after: app.settings.extract_open_after,
+            flat: app.settings.extract_flat,
             entries,
             tree,
             tree_sel: None,
@@ -216,6 +216,13 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut ExtractDialog, rect: Rec
             open_after: d.open_after,
             show_files: d.show_files,
         };
+        // 记住这次的选择，下次开框沿用
+        app.settings.extract_overwrite = d.overwrite_idx;
+        app.settings.extract_open_after = d.open_after;
+        app.settings.extract_flat = d.flat;
+        let cfg = crate::sys::config_path();
+        app.settings.save(&cfg);
+
         let names = d.entries.clone();
         app.spawn_extract(d.archive.clone(), dest, names, opts, d.open_after);
         return true;

@@ -76,21 +76,21 @@ impl AddDialog {
         let ext = lnzip_core::model::default_ext(FORMATS[app.settings.default_format.min(2)].0);
         Self {
             archive: format!("{stem}{ext}"),
-            format_idx: app.settings.default_format.min(2),
-            level_idx: app.settings.default_level_to_index(),
-            volume_idx: 0,
-            update_idx: 0,
-            method_idx: 0,
-            dict_idx: 2,
+            format_idx: app.settings.add_format.min(FORMATS.len() - 1),
+            level_idx: app.settings.add_level.min(LEVELS.len() - 1),
+            volume_idx: app.settings.add_volume.min(VOLUMES.len() - 1),
+            update_idx: app.settings.add_update.min(UPDATES.len() - 1),
+            method_idx: app.settings.add_method.min(METHODS.len() - 1),
+            dict_idx: app.settings.add_dict.min(DICTS.len() - 1),
             tab: 0,
-            delete_after: false,
-            sfx: false,
+            delete_after: app.settings.add_delete_after,
+            sfx: app.settings.add_sfx,
             recovery: false,
             lock: false,
-            solid: true,
-            test_after: false,
-            recurse: true,
-            store_paths: false,
+            solid: app.settings.add_solid,
+            test_after: app.settings.add_test_after,
+            recurse: app.settings.add_recurse,
+            store_paths: app.settings.add_store_paths,
             exclude: String::new(),
             sources,
             base_dir,
@@ -347,6 +347,22 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut AddDialog, rect: Rect) -
         return false;
     }
     if do_ok {
+        // 记住这次的压缩参数
+        app.settings.add_format = d.format_idx;
+        app.settings.add_level = d.level_idx;
+        app.settings.add_volume = d.volume_idx;
+        app.settings.add_update = d.update_idx;
+        app.settings.add_method = d.method_idx;
+        app.settings.add_dict = d.dict_idx;
+        app.settings.add_solid = d.solid;
+        app.settings.add_sfx = d.sfx;
+        app.settings.add_delete_after = d.delete_after;
+        app.settings.add_test_after = d.test_after;
+        app.settings.add_recurse = d.recurse;
+        app.settings.add_store_paths = d.store_paths;
+        let cfg = crate::sys::config_path();
+        app.settings.save(&cfg);
+
         let name = d.archive.trim().to_string();
         if name.is_empty() {
             d.error = Some("请输入压缩文件名".into());

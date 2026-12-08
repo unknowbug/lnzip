@@ -81,6 +81,9 @@ pub fn draw_enter(app: &mut App, ctx: &egui::Context, d: &mut EnterPassword, rec
     let mut drop_width = 336.0f32;
     // 打开下拉的那一帧不能被「点面板外关闭」判据当场关掉
     let mut just_opened = false;
+    // 这两项要跨进程记住
+    let mut show_changed: Option<bool> = None;
+    let mut save_changed: Option<bool> = None;
 
     crate::dialogs::ui_at(ctx, egui::Id::unique(("enterdlg", rect.left() as i32)), rect, |ui| {
         let (body, x) = crate::dialogs::frame(ui, rect, "输入密码");
@@ -158,15 +161,17 @@ pub fn draw_enter(app: &mut App, ctx: &egui::Context, d: &mut EnterPassword, rec
             just_opened = d.drop_open;
         }
 
-        // 显示密码（缩进到输入框下方，与 WinRAR 的版式一致）
+        // 显示密码（缩进到输入框下方；勾选状态持久化到设置）
         let ck = Rect::from_min_size(pos2(e1.left(), e1.bottom() + 7.0), vec2(160.0, 16.0));
         if w::checkbox(ui, ck, "显示密码", d.show, true).clicked() {
             d.show = !d.show;
+            show_changed = Some(d.show);
         }
         // 保存到密码管理器
         let ck2 = Rect::from_min_size(pos2(e1.left(), ck.bottom() + 5.0), vec2(body.width() - lbl_w, 16.0));
         if w::checkbox(ui, ck2, "将密码保存到密码管理器", d.save_to_manager, true).clicked() {
             d.save_to_manager = !d.save_to_manager;
+            save_changed = Some(d.save_to_manager);
         }
 
         // 错误信息
@@ -291,6 +296,16 @@ pub fn draw_enter(app: &mut App, ctx: &egui::Context, d: &mut EnterPassword, rec
         }
     }
 
+    if let Some(v) = show_changed {
+        app.settings.show_password = v;
+        let cfg = crate::sys::config_path();
+        app.settings.save(&cfg);
+    }
+    if let Some(v) = save_changed {
+        app.settings.save_password = v;
+        let cfg = crate::sys::config_path();
+        app.settings.save(&cfg);
+    }
     if open_manager {
         app.open_password_manager();
     }
@@ -360,6 +375,7 @@ impl SetPassword {
 }
 
 pub fn draw_set(app: &mut App, ctx: &egui::Context, d: &mut SetPassword, rect: Rect) -> bool {
+    let mut show_changed: Option<bool> = None;
     let mut close = false;
     let mut do_ok = false;
     let mut open_manager = false;
@@ -390,6 +406,7 @@ pub fn draw_set(app: &mut App, ctx: &egui::Context, d: &mut SetPassword, rect: R
         let ck = Rect::from_min_size(pos2(e2.left(), r2.bottom() + 7.0), vec2(150.0, 16.0));
         if w::checkbox(ui, ck, "显示密码", d.show, true).clicked() {
             d.show = !d.show;
+            show_changed = Some(d.show);
         }
         if let Some(err) = &d.error {
             let er = Rect::from_min_size(pos2(ck.left(), ck.bottom() + 5.0), vec2(body.width() - lbl_w, 16.0));
@@ -416,6 +433,16 @@ pub fn draw_set(app: &mut App, ctx: &egui::Context, d: &mut SetPassword, rect: R
         }
     });
 
+    if let Some(v) = show_changed {
+        app.settings.show_password = v;
+        let cfg = crate::sys::config_path();
+        app.settings.save(&cfg);
+    }
+    if let Some(v) = show_changed {
+        app.settings.show_password = v;
+        let cfg = crate::sys::config_path();
+        app.settings.save(&cfg);
+    }
     if open_manager {
         app.open_password_manager();
     }

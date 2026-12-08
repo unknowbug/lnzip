@@ -1066,9 +1066,10 @@ impl App {
             }),
             _ => None,
         };
-        self.push_dialog(Dialog::EnterPassword(Box::new(
-            crate::dialogs_password::EnterPassword::new(ap, retry, Some("指定的密码不正确".into())),
-        )));
+        let mut dlg = crate::dialogs_password::EnterPassword::new(ap, retry, Some("指定的密码不正确".into()));
+        dlg.show = self.settings.show_password;          // 记住上次的勾选
+        dlg.save_to_manager = self.settings.save_password;
+        self.push_dialog(Dialog::EnterPassword(Box::new(dlg)));
         self.msg = "需要密码".to_string();
     }
 
@@ -1230,7 +1231,9 @@ impl App {
 
     pub fn open_set_password(&mut self) {
         let cur = self.pw.session.clone();
-        self.push_dialog(Dialog::SetPassword(Box::new(crate::dialogs_password::SetPassword::new(cur))));
+        let mut dlg = crate::dialogs_password::SetPassword::new(cur);
+        dlg.show = self.settings.show_password;
+        self.push_dialog(Dialog::SetPassword(Box::new(dlg)));
     }
 
     pub fn open_password_manager(&mut self) {

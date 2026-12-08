@@ -1,3 +1,14 @@
+lnzip (1.3.3-1) unstable; urgency=medium
+
+  * 对话框选项持久化：显示密码、保存到密码管理器、解压的覆盖方式/解压后打开/
+    不保留目录结构、压缩的格式/压缩方式/分卷/更新方式/方法/字典与各复选框，
+    全部写进 [Settings]，重启后保持（此前每次都还原成默认）。
+  * 修 unrar 解压没有进度：`-idq` 把百分比一起静默掉了，改为默认输出并解析
+    `\b` 刷新的 "NN%"；再加按目标目录字节数的兜底进度，保证进度条一定动。
+  * 新增端到端测试：真实构造 RAR 并用 unrar 解压，断言中途百分比与条目名。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Tue, 09 Dec 2026 01:45:00 +0800
+
 lnzip (1.3.2-1) unstable; urgency=medium
 
   * RAR 解压前先用 `unrar l` 校验口令，口令不对直接返回，不再在目标目录

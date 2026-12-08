@@ -6,7 +6,7 @@
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::thread;
 
@@ -38,6 +38,33 @@ pub fn looks_like_rar(path: &Path) -> bool {
     head.starts_with(b"Rar!\x1a\x07")
 }
 
+/// 从 `unrar l` 的输出里取总解压大小（用于进度估算）
+pub fn parse_total_size(listing: &str) -> Option<u64> {
+    let mut total = 0u64;
+    let mut seen = false;
+    for line in listing.lines() {
+        // 条目行形如： "*   ..A.... 3224877109  2026-12-05 23:31  A269.jpg"
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() >= 4 {
+            let maybe_size = if cols[0] == "*" { cols.get(2) } else { cols.get(1) };
+            let maybe_date = if cols[0] == "*" { cols.get(3) } else { cols.get(2) };
+            if let (Some(sz), Some(date)) = (maybe_size, maybe_date) {
+                if date.len() == 10 && date.as_bytes()[4] == b'-' {
+                    if let Ok(v) = sz.parse::<u64>() {
+                        total += v;
+                        seen = true;
+                    }
+                }
+            }
+        }
+    }
+    if seen {
+        Some(total)
+    } else {
+        None
+    }
+}
+
 /// unrar 的进度/错误行里，哪些算"需要口令"
 pub fn looks_like_password_error(msg: &str) -> bool {
     let l = msg.to_lowercase();
@@ -60,6 +87,7 @@ pub fn extract(
     let Some(exe) = locate() else {
         return Err(SevenError::NotFound);
     };
+    let mut total_hint: u64 = 0;
     // 先快速验证口令（unrar l 只读文件头），口令错就别在目标目录留下 0 字节残file
     if let Some(exe0) = locate() {
         let mut chk: Vec<String> = vec!["l".into(), "-idq".into()];
@@ -83,10 +111,15 @@ pub fn extract(
                 cb(Event::Log(text.lines().next().unwrap_or("密码不正确").to_string()));
                 return Ok(11); // unrar 的「密码错误」退出码
             }
+            if out.status.code() == Some(0) {
+                total_hint = parse_total_size(&text).unwrap_or(0);
+            }
         }
     }
 
-    let mut args: Vec<String> = vec!["x".into(), "-o+".into(), "-y".into(), "-idq".into()];
+    // 不要加 -idq / -idp：-idq 全静默，-idp 只留 OK，两种都把百分比吃掉。
+    // 默认输出里才有 "Extracting  big.bin  13%\b\b\b\b 27%…" 这样的进度。
+    let mut args: Vec<String> = vec!["x".into(), "-o+".into(), "-y".into()];
     if let Some(pw) = password {
         if !pw.is_empty() {
             args.push(format!("-p{pw}"));
@@ -121,6 +154,35 @@ pub fn extract(
         s
     });
 
+    // 监控线程：按目标目录已落地字节数算百分比。
+    // unrar 的百分比输出并非所有版本/场景都有，这个兜底保证进度条一定动。
+    let _cancel_mon = cancel.clone();
+    let dest_mon = dest.to_path_buf();
+    let pct_cell = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let pct_cell2 = pct_cell.clone();
+    let running = std::sync::Arc::new(AtomicBool::new(true));
+    let running2 = running.clone();
+    let mon = if total_hint > 0 {
+        Some(thread::spawn(move || {
+            let mut last = u32::MAX;
+            while running2.load(Ordering::SeqCst) {
+                let done = dir_size(&dest_mon);
+                let p = if total_hint == 0 {
+                    0
+                } else {
+                    ((done.min(total_hint) * 100) / total_hint).min(99) as u32
+                };
+                if p != last {
+                    pct_cell2.store(p, Ordering::SeqCst);
+                    last = p;
+                }
+                thread::sleep(std::time::Duration::from_millis(250));
+            }
+        }))
+    } else {
+        None
+    };
+
     let mut stdout = child.stdout.take().expect("stdout piped");
     let mut buf = vec![0u8; 8192];
     let mut line: Vec<u8> = Vec::new();
@@ -134,10 +196,11 @@ pub fn extract(
             Ok(0) => break,
             Ok(n) => {
                 for &b in &buf[..n] {
-                    if b == b'\r' || b == b'\n' {
+                    // unrar 用 \b 回退刷新同一行，必须当分隔符处理，否则 token 永远不完整
+                    if b == b'\r' || b == b'\n' || b == 0x08 {
                         emit(&line, &mut last_pct, &mut cb);
                         line.clear();
-                    } else if b != 0x08 {
+                    } else {
                         line.push(b);
                     }
                     if line.len() > 4096 {
@@ -150,11 +213,38 @@ pub fn extract(
     }
     emit(&line, &mut last_pct, &mut cb);
     let status = child.wait().map_err(SevenError::Io)?;
+    running.store(false, Ordering::SeqCst);
+    if let Some(h) = mon {
+        let _ = h.join();
+    }
+    let mon_pct = pct_cell.load(Ordering::SeqCst);
+    if mon_pct > last_pct && status.success() {
+        cb(Event::Percent(mon_pct.min(99)));
+    }
+    if status.success() {
+        cb(Event::Percent(100));
+    }
     let log = err_handle.join().unwrap_or_default();
     for l in log.lines().map(|l| l.trim()).filter(|l| !l.is_empty()) {
         cb(Event::Log(l.to_string()));
     }
     Ok(status.code().unwrap_or(-1))
+}
+
+fn dir_size(p: &Path) -> u64 {
+    let mut total = 0u64;
+    if let Ok(rd) = std::fs::read_dir(p) {
+        for e in rd.flatten() {
+            if let Ok(md) = e.metadata() {
+                if md.is_dir() {
+                    total += dir_size(&e.path());
+                } else {
+                    total += md.len();
+                }
+            }
+        }
+    }
+    total
 }
 
 fn emit<F: FnMut(Event)>(line: &[u8], last_pct: &mut u32, cb: &mut F) {
@@ -184,8 +274,14 @@ fn emit<F: FnMut(Event)>(line: &[u8], last_pct: &mut u32, cb: &mut F) {
     if t.starts_with("Extracting") || t.starts_with("...") {
         let name = t.split_whitespace().nth(1).unwrap_or("").to_string();
         if !name.is_empty() {
-            cb(Event::Item(name));
+            // unrar 打的是目标路径，去掉目录前缀更好看
+            let short = name.rsplit('/').next().unwrap_or(&name).to_string();
+            cb(Event::Item(short));
         }
+        return;
+    }
+    if t.starts_with("All OK") {
+        cb(Event::Percent(100));
         return;
     }
     if t.contains("ERROR") || t.contains("Cannot") || t.contains("Warning") {
@@ -203,7 +299,7 @@ pub fn test(
     let Some(exe) = locate() else {
         return Err(SevenError::NotFound);
     };
-    let mut args: Vec<String> = vec!["t".into(), "-idq".into()];
+    let mut args: Vec<String> = vec!["t".into(), "-y".into()];
     match password {
         Some(pw) if !pw.is_empty() => args.push(format!("-p{pw}")),
         _ => args.push("-p-".into()),
@@ -262,6 +358,15 @@ mod tests {
             }
         });
         assert_eq!(got, vec![45, 100]);
+    }
+
+    #[test]
+    fn total_size_parsing() {
+        let out = "\nUNRAR 7.23 freeware\n\nArchive: /x/A269.zip\nDetails: RAR 5\n\n Attributes       Size     Date    Time   Name\n----------- ----------  ---------- -----  ----\n*   ..A.... 3224877109  2026-12-05 23:31  A269.jpg\n----------- ----------  ---------- -----  ----\n           3224877109                    1\n";
+        assert_eq!(parse_total_size(out), Some(3_224_877_109));
+        let two = " Attributes       Size     Date    Time   Name\n----------- ----------  ---------- -----  ----\n    ..A.... 30000000  2026-12-09 00:10  big.bin\n    ..A....        2  2026-12-09 00:10  a.txt\n----------- ----------  ---------- -----  ----\n           30000002                    2\n";
+        assert_eq!(parse_total_size(two), Some(30_000_002));
+        assert_eq!(parse_total_size("no files"), None);
     }
 
     #[test]

@@ -354,6 +354,31 @@ pub struct Settings {
     pub auto_try_passwords: bool,
     pub cols: [f32; 7],
     pub win: [f32; 2],
+    // ---- 对话框选项（跨进程保持）----
+    /// 口令框：显示密码
+    pub show_password: bool,
+    /// 口令框：将密码保存到密码管理器
+    pub save_password: bool,
+    /// 解压框：解压后打开目标文件夹
+    pub extract_open_after: bool,
+    /// 解压框：不保留文件夹结构
+    pub extract_flat: bool,
+    /// 解压框：覆盖方式下标
+    pub extract_overwrite: usize,
+    /// 压缩框：格式 / 压缩方式 / 分卷 / 更新方式 / 方法 / 字典 下标
+    pub add_format: usize,
+    pub add_level: usize,
+    pub add_volume: usize,
+    pub add_update: usize,
+    pub add_method: usize,
+    pub add_dict: usize,
+    /// 压缩框：各复选框
+    pub add_solid: bool,
+    pub add_sfx: bool,
+    pub add_delete_after: bool,
+    pub add_test_after: bool,
+    pub add_recurse: bool,
+    pub add_store_paths: bool,
 }
 
 impl Default for Settings {
@@ -370,6 +395,23 @@ impl Default for Settings {
             auto_try_passwords: true,
             cols: lnzip_core::model::COLUMN_WIDTHS,
             win: [900.0, 560.0],
+            show_password: false,
+            save_password: true,
+            extract_open_after: true,
+            extract_flat: false,
+            extract_overwrite: 0,
+            add_format: 0,
+            add_level: 3,
+            add_volume: 0,
+            add_update: 0,
+            add_method: 0,
+            add_dict: 2,
+            add_solid: true,
+            add_sfx: false,
+            add_delete_after: false,
+            add_test_after: false,
+            add_recurse: true,
+            add_store_paths: false,
         }
     }
 }

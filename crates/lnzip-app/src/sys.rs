@@ -373,6 +373,23 @@ impl Settings {
                         }
                     }
                 }
+                "show_password" => s.show_password = v != "0",
+                "save_password" => s.save_password = v != "0",
+                "extract_open_after" => s.extract_open_after = v != "0",
+                "extract_flat" => s.extract_flat = v != "0",
+                "extract_overwrite" => s.extract_overwrite = v.parse().unwrap_or(0),
+                "add_format" => s.add_format = v.parse().unwrap_or(0),
+                "add_level" => s.add_level = v.parse().unwrap_or(3),
+                "add_volume" => s.add_volume = v.parse().unwrap_or(0),
+                "add_update" => s.add_update = v.parse().unwrap_or(0),
+                "add_method" => s.add_method = v.parse().unwrap_or(0),
+                "add_dict" => s.add_dict = v.parse().unwrap_or(2),
+                "add_solid" => s.add_solid = v != "0",
+                "add_sfx" => s.add_sfx = v != "0",
+                "add_delete_after" => s.add_delete_after = v != "0",
+                "add_test_after" => s.add_test_after = v != "0",
+                "add_recurse" => s.add_recurse = v != "0",
+                "add_store_paths" => s.add_store_paths = v != "0",
                 "win" => {
                     let parts: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
                     if parts.len() == 2 {
@@ -426,6 +443,23 @@ impl Settings {
             self.cols.iter().map(|c| format!("{c:.0}")).collect::<Vec<_>>().join(",")
         ));
         out.push_str(&format!("win={:.0},{:.0}\n", self.win[0], self.win[1]));
+        out.push_str(&format!("show_password={}\n", self.show_password as u8));
+        out.push_str(&format!("save_password={}\n", self.save_password as u8));
+        out.push_str(&format!("extract_open_after={}\n", self.extract_open_after as u8));
+        out.push_str(&format!("extract_flat={}\n", self.extract_flat as u8));
+        out.push_str(&format!("extract_overwrite={}\n", self.extract_overwrite));
+        out.push_str(&format!("add_format={}\n", self.add_format));
+        out.push_str(&format!("add_level={}\n", self.add_level));
+        out.push_str(&format!("add_volume={}\n", self.add_volume));
+        out.push_str(&format!("add_update={}\n", self.add_update));
+        out.push_str(&format!("add_method={}\n", self.add_method));
+        out.push_str(&format!("add_dict={}\n", self.add_dict));
+        out.push_str(&format!("add_solid={}\n", self.add_solid as u8));
+        out.push_str(&format!("add_sfx={}\n", self.add_sfx as u8));
+        out.push_str(&format!("add_delete_after={}\n", self.add_delete_after as u8));
+        out.push_str(&format!("add_test_after={}\n", self.add_test_after as u8));
+        out.push_str(&format!("add_recurse={}\n", self.add_recurse as u8));
+        out.push_str(&format!("add_store_paths={}\n", self.add_store_paths as u8));
         write_private(path, &out);
     }
 }
