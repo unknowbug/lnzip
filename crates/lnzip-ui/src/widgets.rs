@@ -825,35 +825,24 @@ pub fn caption(
     let id = ui.make_persistent_id(("captiondrag", rect.left() as i32, rect.top() as i32));
     let d = ui.interact(drag, id, Sense::click_and_drag());
 
-    // 自己实现拖动：`ViewportCommand::StartDrag` 依赖窗口管理器的 _NET_WM_MOVERESIZE，
-    // 在 Deepin 上实测无效（点了没反应），所以改成按指针位移移动窗口外框位置。
-    let state_id = egui::Id::unique(("captiondrag-state", rect.left() as i32, rect.top() as i32));
-    if d.drag_started() {
-        let p0 = ui.input(|i| i.pointer.interact_pos());
-        let w0 = ui.input(|i| i.viewport().outer_rect.map(|r| r.min));
-        if let (Some(p0), Some(w0)) = (p0, w0) {
-            ui.data_mut(|m| m.insert_temp(state_id, (p0, w0)));
-        }
-    }
-    if std::env::var_os("LNZIP_DEBUG").is_some() && (d.drag_started() || d.dragged() || d.drag_stopped()) {
-        eprintln!(
-            "[caption] started={} dragged={} stopped={} ptr={:?} outer={:?}",
-            d.drag_started(),
-            d.dragged(),
-            d.drag_stopped(),
-            ui.input(|i| i.pointer.interact_pos()),
-            ui.input(|i| i.viewport().outer_rect)
-        );
-    }
+    // 自己实现拖动。两条弯路记在这里，免得以后重犯：
+    // ① `ViewportCommand::StartDrag` 走窗口管理器的 _NET_WM_MOVERESIZE，在 Deepin 上
+    //    只在极窄区域生效（用户实测"只有左上角一点点能拖"）；
+    // ② 用「窗口内坐标 - 拖动起点」当位移会重复计算窗口已经吃掉的那段，
+    //    表现为乱闪、跟手距离对不上（用户实测）。
+    // 正确做法：只在指针**真的动了**的那些帧，用本帧指针位移（`pointer.delta()`）平移窗口；
+    // 窗口上一次移动量已从该位移里抵掉，因此不会重复累加。
     if d.dragged() {
-        let stored = ui.data(|m| m.get_temp::<(egui::Pos2, egui::Pos2)>(state_id));
-        if let (Some((p0, w0)), Some(p1)) = (stored, ui.input(|i| i.pointer.interact_pos())) {
-            ui.ctx()
-                .send_viewport_cmd(egui::ViewportCommand::OuterPosition(w0 + (p1 - p0)));
+        let dlt = ui.input(|i| i.pointer.delta());
+        if dlt.x.abs() >= 0.5 || dlt.y.abs() >= 0.5 {
+            if let Some(outer) = ui.input(|i| i.viewport().outer_rect.map(|r| r.min)) {
+                if std::env::var_os("LNZIP_DEBUG").is_some() {
+                    eprintln!("[drag] outer={outer:?} dlt={dlt:?} -> {:?}", outer + dlt);
+                }
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::OuterPosition(outer + dlt));
+            }
         }
-    }
-    if d.drag_stopped() {
-        ui.data_mut(|m| m.remove_temp::<(egui::Pos2, egui::Pos2)>(state_id));
     }
     if d.double_clicked() {
         hit = CaptionHit::Max;
