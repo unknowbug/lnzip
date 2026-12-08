@@ -238,6 +238,107 @@ pub fn combo(ui: &mut Ui, rect: Rect, text: &str, enabled: bool) -> Response {
     resp
 }
 
+/// 真正的下拉框：点击弹出候选项列表，选中后返回下标。
+///
+/// 之前对话框里用的是"点一下切下一个"的偷懒实现，用户反馈不像下拉框，这里补成标准行为。
+/// 展开状态存在 egui 记忆里（按 id + 位置区分），所以跨帧保持。
+pub fn combo_box(
+    ui: &mut Ui,
+    rect: Rect,
+    id_salt: &str,
+    items: &[String],
+    current: usize,
+    enabled: bool,
+) -> Option<usize> {
+    let id = ui.make_persistent_id(("combo_box", id_salt, rect.left() as i32, rect.top() as i32));
+    let mut open: bool = ui.data(|d| d.get_temp(id).unwrap_or(false));
+    let shown = items.get(current).map(|s| s.as_str()).unwrap_or("");
+    let resp = combo(ui, rect, shown, enabled);
+    let mut just_opened = false;
+    if resp.clicked() && enabled && !items.is_empty() {
+        open = !open;
+        just_opened = open;
+        ui.data_mut(|d| d.insert_temp(id, open));
+    }
+
+    let mut picked: Option<usize> = None;
+    if open && enabled {
+        let item_h = MENU_POPUP_ITEM_H;
+        let max_h = item_h * items.len().min(12) as f32 + 4.0;
+        let panel = Rect::from_min_size(
+            pos2(rect.left(), rect.bottom() + 1.0),
+            vec2(rect.width().max(rect.width()), max_h),
+        );
+        let hot = ui.input(|i| i.pointer.hover_pos()).and_then(|hp| {
+            if !panel.contains(hp) {
+                return None;
+            }
+            let idx = ((hp.y - panel.top() - 2.0).max(0.0) / item_h) as usize;
+            if idx < items.len() {
+                Some(idx)
+            } else {
+                None
+            }
+        });
+        egui::Area::new(egui::Id::unique(("combobox-pop", id_salt, rect.left() as i32, rect.top() as i32)))
+            .order(egui::Order::Foreground)
+            .fade_in(false)
+            .fixed_pos(panel.min)
+            .show(ui.ctx(), |ui2| {
+                ui2.set_clip_rect(panel.expand(6.0));
+                ui2.allocate_space(panel.size());
+                let p = ui2.painter().with_clip_rect(panel.expand(6.0));
+                p.rect_filled(panel.translate(vec2(2.0, 2.0)), egui::CornerRadius::ZERO, Color32::from_black_alpha(48));
+                p.rect_filled(panel, egui::CornerRadius::ZERO, LIST_BG);
+                p.rect_stroke(
+                    panel,
+                    egui::CornerRadius::ZERO,
+                    Stroke::new(1.0, SHADOW),
+                    StrokeKind::Inside,
+                );
+                for (i, it) in items.iter().enumerate() {
+                    let row = Rect::from_min_size(
+                        pos2(panel.left() + 1.0, panel.top() + 2.0 + i as f32 * item_h),
+                        vec2(panel.width() - 2.0, item_h),
+                    );
+                    let rid = ui2.make_persistent_id(("combo_item", id_salt, rect.left() as i32, i));
+                    let r = ui2.interact(row, rid, Sense::click());
+                    if hot == Some(i) {
+                        p.rect_filled(row, CR, HOT_BG);
+                    }
+                    let color = if i == current { TEXT } else { TEXT };
+                    p.text(
+                        pos2(row.left() + 4.0, row.center().y),
+                        Align2::LEFT_CENTER,
+                        it.clone(),
+                        font(),
+                        color,
+                    );
+                    if r.clicked() {
+                        picked = Some(i);
+                    }
+                }
+            });
+        if let Some(i) = picked {
+            open = false;
+            ui.data_mut(|d| d.insert_temp(id, false));
+        } else if !just_opened {
+            // 点面板外关闭
+            if let Some(c) = any_click(ui.ctx()) {
+                if !panel.expand(2.0).contains(c) {
+                    open = false;
+                    ui.data_mut(|d| d.insert_temp(id, false));
+                }
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                open = false;
+                ui.data_mut(|d| d.insert_temp(id, false));
+            }
+        }
+    }
+    picked
+}
+
 // ---------------------------------------------------------------------------
 // 弹出面板
 // ---------------------------------------------------------------------------

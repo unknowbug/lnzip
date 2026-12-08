@@ -173,8 +173,9 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut AddDialog, rect: Rect) -
                 let r1 = Rect::from_min_size(pos2(content.left(), r0.bottom() + 8.0), vec2(content.width(), 20.0));
                 crate::dialogs::label(ui, pos2(r1.left(), r1.center().y), "档案格式:", TEXT);
                 let c1 = Rect::from_min_size(pos2(r1.left() + lbl_w, r1.top()), vec2(120.0, 20.0));
-                if w::combo(ui, c1, FORMATS[d.format_idx].0, true).clicked() {
-                    d.format_idx = (d.format_idx + 1) % FORMATS.len();
+                let fmt_items: Vec<String> = FORMATS.iter().map(|(n, _)| n.to_string()).collect();
+                if let Some(i) = w::combo_box(ui, c1, "add-format", &fmt_items, d.format_idx, true) {
+                    d.format_idx = i;
                     // 扩展名跟随格式
                     let stem = d.archive.rsplit_once('.').map(|(s, _)| s.to_string()).unwrap_or_else(|| d.archive.clone());
                     d.archive = format!("{stem}{}", lnzip_core::model::default_ext(FORMATS[d.format_idx].0));
@@ -183,22 +184,25 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut AddDialog, rect: Rect) -
                 let r2 = Rect::from_min_size(pos2(content.left(), r1.bottom() + 8.0), vec2(content.width(), 20.0));
                 crate::dialogs::label(ui, pos2(r2.left(), r2.center().y), "压缩方式:", TEXT);
                 let c2 = Rect::from_min_size(pos2(r2.left() + lbl_w, r2.top()), vec2(120.0, 20.0));
-                if w::combo(ui, c2, LEVELS[d.level_idx], true).clicked() {
-                    d.level_idx = (d.level_idx + 1) % LEVELS.len();
+                let level_items: Vec<String> = LEVELS.iter().map(|s| s.to_string()).collect();
+                if let Some(i) = w::combo_box(ui, c2, "add-level", &level_items, d.level_idx, true) {
+                    d.level_idx = i;
                 }
                 // 分卷
                 let r3 = Rect::from_min_size(pos2(content.left(), r2.bottom() + 8.0), vec2(content.width(), 20.0));
                 crate::dialogs::label(ui, pos2(r3.left(), r3.center().y), "压缩分卷大小:", TEXT);
                 let c3 = Rect::from_min_size(pos2(r3.left() + lbl_w, r3.top()), vec2(140.0, 20.0));
-                if w::combo(ui, c3, VOLUMES[d.volume_idx].0, true).clicked() {
-                    d.volume_idx = (d.volume_idx + 1) % VOLUMES.len();
+                let vol_items: Vec<String> = VOLUMES.iter().map(|(n, _)| n.to_string()).collect();
+                if let Some(i) = w::combo_box(ui, c3, "add-volume", &vol_items, d.volume_idx, true) {
+                    d.volume_idx = i;
                 }
                 // 更新方式
                 let r4 = Rect::from_min_size(pos2(content.left(), r3.bottom() + 8.0), vec2(content.width(), 20.0));
                 crate::dialogs::label(ui, pos2(r4.left(), r4.center().y), "更新方式:", TEXT);
                 let c4 = Rect::from_min_size(pos2(r4.left() + lbl_w, r4.top()), vec2(180.0, 20.0));
-                if w::combo(ui, c4, UPDATES[d.update_idx], true).clicked() {
-                    d.update_idx = (d.update_idx + 1) % UPDATES.len();
+                let upd_items: Vec<String> = UPDATES.iter().map(|s| s.to_string()).collect();
+                if let Some(i) = w::combo_box(ui, c4, "add-update", &upd_items, d.update_idx, true) {
+                    d.update_idx = i;
                 }
 
                 // 加密状态 + 设置密码
@@ -257,14 +261,16 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut AddDialog, rect: Rect) -
                 let r1 = Rect::from_min_size(pos2(content.left(), content.top() + 8.0), vec2(content.width(), 20.0));
                 crate::dialogs::label(ui, pos2(r1.left(), r1.center().y), "压缩方法:", TEXT);
                 let c1 = Rect::from_min_size(pos2(r1.left() + lbl_w, r1.top()), vec2(140.0, 20.0));
-                if w::combo(ui, c1, METHODS[d.method_idx], FORMATS[d.format_idx].0 == "7z").clicked() {
-                    d.method_idx = (d.method_idx + 1) % METHODS.len();
+                let method_items: Vec<String> = METHODS.iter().map(|s| s.to_string()).collect();
+                if let Some(i) = w::combo_box(ui, c1, "add-method", &method_items, d.method_idx, FORMATS[d.format_idx].0 == "7z") {
+                    d.method_idx = i;
                 }
                 let r2 = Rect::from_min_size(pos2(content.left(), r1.bottom() + 8.0), vec2(content.width(), 20.0));
                 crate::dialogs::label(ui, pos2(r2.left(), r2.center().y), "字典大小:", TEXT);
                 let c2 = Rect::from_min_size(pos2(r2.left() + lbl_w, r2.top()), vec2(140.0, 20.0));
-                if w::combo(ui, c2, DICTS[d.dict_idx], FORMATS[d.format_idx].0 == "7z").clicked() {
-                    d.dict_idx = (d.dict_idx + 1) % DICTS.len();
+                let dict_items: Vec<String> = DICTS.iter().map(|s| s.to_string()).collect();
+                if let Some(i) = w::combo_box(ui, c2, "add-dict", &dict_items, d.dict_idx, FORMATS[d.format_idx].0 == "7z") {
+                    d.dict_idx = i;
                 }
                 let ck1 = Rect::from_min_size(pos2(content.left() + 4.0, r2.bottom() + 12.0), vec2(260.0, 16.0));
                 if w::checkbox(ui, ck1, "包含子文件夹（递归）", d.recurse, true).clicked() {

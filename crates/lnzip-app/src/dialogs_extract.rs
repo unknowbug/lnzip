@@ -162,8 +162,9 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut ExtractDialog, rect: Rec
         let gb2 = Rect::from_min_size(pos2(body.left(), gb1.bottom() + 8.0), vec2(body.width(), 44.0));
         w::groupbox(ui, gb2, "覆盖方式");
         let c1 = Rect::from_min_size(pos2(gb2.left() + 10.0, gb2.top() + 12.0), vec2(gb2.width() - 20.0, 20.0));
-        if w::combo(ui, c1, OVERWRITES[d.overwrite_idx].0, true).clicked() {
-            d.overwrite_idx = (d.overwrite_idx + 1) % OVERWRITES.len();
+        let overwrite_items: Vec<String> = OVERWRITES.iter().map(|(n, _)| n.to_string()).collect();
+        if let Some(i) = w::combo_box(ui, c1, "extract-overwrite", &overwrite_items, d.overwrite_idx, true) {
+            d.overwrite_idx = i;
         }
 
         // ---- 其他 ----
