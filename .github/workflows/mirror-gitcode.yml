@@ -52,18 +52,15 @@ jobs:
           GITCODE_OWNER: xiao19881026
           GITCODE_REPO: lnzip
         run: |
-          set -euo pipefail
-          # tag 事件下 checkout 是 detached HEAD，本地没有 main 分支，
-          # 直接推 refs/heads/* 会变成「删光远程分支」。先把远端分支落成本地分支。
-          git fetch --prune --tags origin '+refs/heads/*:refs/remotes/origin/*'
-          cur="$(git symbolic-ref -q --short HEAD || true)"   # push 到分支时 checkout 就停在 main 上
-          for b in $(git for-each-ref --format='%(refname:strip=3)' refs/remotes/origin | grep -vx HEAD || true); do
-            if [ "$b" = "$cur" ]; then continue; fi          # 正在使用的分支不能 -f，会报 worktree 占用
-            git branch -f "$b" "refs/remotes/origin/$b"
-          done
-          echo "将镜像的分支：$(git for-each-ref --format='%(refname:short)' refs/heads | tr '\n' ' ')"
-          echo "将镜像的 tag：$(git tag | wc -l) 个"
-          bash scripts/sync-gitcode.sh --https
+          set -euxo pipefail
+          git fetch --tags --prune origin
+          URL="https://${GITCODE_USER}:${GITCODE_TOKEN}@gitcode.com/${GITCODE_OWNER}/${GITCODE_REPO}.git"
+          # 直接从远端跟踪引用推，不去动本地分支：tag 事件下 checkout 是 detached HEAD，
+          # 任何 git branch -f 都可能撞 worktree 或干脆没得推。
+          git push --force --prune "$URL" \
+            '+refs/remotes/origin/main:refs/heads/main' \
+            '+refs/tags/*:refs/tags/*'
+          echo "镜像完成：https://gitcode.com/${GITCODE_OWNER}/${GITCODE_REPO}"
 
       - name: 汇总
         if: steps.cfg.outputs.skip == '0'

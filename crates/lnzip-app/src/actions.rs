@@ -289,6 +289,20 @@ impl App {
         opts: ExtractOptions,
         open_after: bool,
     ) {
+        // ── 解压前置检查：一个字都还没写盘 ────────────────────────────────
+        // ① 口令先验：7z/unrar 只读文件头就能判出口令对不对，错的话直接弹口令框，
+        //    绝不"解到一半失败"在目标目录留下残骸。
+        // ② 路径冲突先验：计划写出的文件若与目标里已有的**目录**同名（或反之），
+        //    这种冲突无法靠覆盖解决，提前拒绝并指出具体路径。
+        if !self.preflight_extract(&archive, &dest, &names, &opts) {
+            return;
+        }
+
+        // ③ 避免双层嵌套：档案里所有条目都在同一个顶层目录 `X/` 下，而用户选的
+        //    目标目录名恰好也叫 X → 解到 X/X/… 。这种情况把目标换成父目录，
+        //    解出来的结构与用户预期一致（就是 X/…）。
+        let (dest, names) = self.dedup_nesting(dest, names);
+
         // RAR（尤其 RAR5 的 v6 方法）7-Zip 解不了，有 unrar 就直接用它
         let tool = if lnzip_core::rarfallback::looks_like_rar(&archive)
             && lnzip_core::rarfallback::locate().is_some()
@@ -298,6 +312,134 @@ impl App {
             None
         };
         self.spawn_extract_with(archive, dest, names, opts, open_after, tool);
+    }
+
+    /// 档案条目是否全在一个顶层目录下，且该目录名 == 目标目录名 → 上移一层
+    fn dedup_nesting(&self, dest: PathBuf, names: Vec<String>) -> (PathBuf, Vec<String>) {
+        let Some(ar) = self.archive.as_ref() else {
+            return (dest, names);
+        };
+        let mut top: Option<String> = None;
+        for e in ar.entries.iter() {
+            let rel = e.name.trim_start_matches('/');
+            let Some((head, rest)) = rel.split_once('/') else {
+                return (dest, names); // 有条目不在子目录里 → 不存在公共顶层目录
+            };
+            if rest.is_empty() {
+                return (dest, names);
+            }
+            match &top {
+                None => top = Some(head.to_string()),
+                Some(t) if t == head => {}
+                Some(_) => return (dest, names),
+            }
+        }
+        let Some(top) = top else { return (dest, names) };
+        let dest_name = dest
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if dest_name == top {
+            if let Some(parent) = dest.parent() {
+                return (parent.to_path_buf(), names);
+            }
+        }
+        (dest, names)
+    }
+
+    /// 解压前置检查。返回 false 表示已拦下（弹了口令框或错误框），不要继续解压。
+    fn preflight_extract(
+        &mut self,
+        archive: &Path,
+        dest: &Path,
+        names: &[String],
+        opts: &ExtractOptions,
+    ) -> bool {
+        // ① 口令
+        let is_rar = lnzip_core::rarfallback::looks_like_rar(archive);
+        let pw_ok = if is_rar {
+            match lnzip_core::rarfallback::verify_password(archive, opts.password.as_deref()) {
+                Ok(true) => true,
+                Ok(false) => false,
+                Err(_) => true, // 工具缺失/其它错误：交给后面的真正解压去报
+            }
+        } else if let Some(seven) = self.seven.clone() {
+            match seven.list(archive, opts.password.as_deref()) {
+                Ok(_) => true,
+                Err(e) => {
+                    let msg = e.to_string();
+                    if looks_like_password_error(&msg) {
+                        false
+                    } else {
+                        true
+                    }
+                }
+            }
+        } else {
+            true
+        };
+        if !pw_ok {
+            self.msg = "需要密码".to_string();
+            self.prompt_password(TaskKind::Extract, Some(archive.to_path_buf()));
+            return false;
+        }
+
+        // ② 路径冲突：只查文件↔目录撞名（这种覆盖不掉）
+        let entries: Vec<String> = if names.is_empty() {
+            self.archive
+                .as_ref()
+                .map(|a| a.entries.iter().map(|e| e.name.clone()).collect())
+                .unwrap_or_default()
+        } else {
+            names.to_vec()
+        };
+        for name in entries.iter().take(20000) {
+            let rel = name.trim_start_matches('/');
+            if rel.is_empty() {
+                continue;
+            }
+            // 逐级检查：只要某一级在目标里是**文件**，就无解
+            let mut cur = dest.to_path_buf();
+            let comps: Vec<&str> = rel.split('/').collect();
+            for (i, c) in comps.iter().enumerate() {
+                cur.push(c);
+                let last = i + 1 == comps.len();
+                match std::fs::symlink_metadata(&cur) {
+                    Ok(md) => {
+                        if last && md.is_dir() {
+                            // 要写文件，但同名是目录 → 冲突
+                            self.msg = "解压目标冲突".to_string();
+                            self.message(
+                                "Lnzip",
+                                &format!(
+                                    "目标里已经有同名**文件夹**，这次要写的是文件：\n{}\n\n\
+                                     目标目录：{}\n\n\
+                                     删除这些残留后重试（多半是上次解压中断留下的）。",
+                                    cur.display(),
+                                    dest.display()
+                                ),
+                            );
+                            return false;
+                        }
+                        if !last && !md.is_dir() {
+                            self.msg = "解压目标冲突".to_string();
+                            self.message(
+                                "Lnzip",
+                                &format!(
+                                    "目标里已经有同名**文件**，挡住了要写的目录：\n{}\n\n\
+                                     目标目录：{}",
+                                    cur.display(),
+                                    dest.display()
+                                ),
+                            );
+                            return false;
+                        }
+                    }
+                    Err(_) => break, // 后面的层级还不存在，不会冲突
+                }
+            }
+        }
+        true
     }
 
     /// `tool`: None = 7z；Some("unrar") = RAR 回退

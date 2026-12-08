@@ -38,6 +38,34 @@ pub fn looks_like_rar(path: &Path) -> bool {
     head.starts_with(b"Rar!\x1a\x07")
 }
 
+/// 只验口令，不解压：`unrar l` 读文件头即知对错。
+/// 返回 Ok(true)=口令可用，Ok(false)=口令错/缺失，Err=工具缺失等。
+pub fn verify_password(archive: &Path, password: Option<&str>) -> std::io::Result<bool> {
+    let Some(exe) = locate() else {
+        return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no unrar"));
+    };
+    let mut args: Vec<String> = vec!["l".into(), "-idq".into()];
+    match password {
+        Some(pw) if !pw.is_empty() => args.push(format!("-p{pw}")),
+        _ => args.push("-p-".into()),
+    }
+    args.push(archive.to_string_lossy().into_owned());
+    let out = Command::new(&exe)
+        .args(&args)
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .output()?;
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    if out.status.success() {
+        return Ok(true);
+    }
+    Ok(!looks_like_password_error(&text))
+}
+
 /// 从 `unrar l` 的输出里取总解压大小（用于进度估算）
 pub fn parse_total_size(listing: &str) -> Option<u64> {
     let mut total = 0u64;
