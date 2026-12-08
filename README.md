@@ -28,9 +28,13 @@ crates/
 
 ### deb 包（Deepin / Debian / Ubuntu 系）
 
+从 [Releases](https://github.com/unknowbug/lnzip/releases/latest) 下载 `lnzip_1.0.0-1_amd64.deb`：
+
 ```bash
 sudo dpkg -i lnzip_1.0.0-1_amd64.deb     # 缺依赖时：sudo apt -f install
 ```
+
+也可本地打包：`bash scripts/build-deb.sh` → `dist/`。
 
 包内容：`/usr/bin/lnzip`、两个 desktop 条目（主程序 + 文件管理器右键「Lnzip 解压」）、
 hicolor 图标（16→256 + svg）、`man lnzip`、`/usr/share/doc/lnzip/`。
