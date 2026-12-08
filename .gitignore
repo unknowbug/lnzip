@@ -1,4 +1,18 @@
+# 构建产物
 /target
 /dist
+*.deb
+
+# 日志与临时文件
 *.log
+*.swp
+*.tmp
+*~
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+
+# 本地备份
 Cargo.lock.bak

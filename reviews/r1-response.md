@@ -7,7 +7,7 @@
 
 | # | 缺陷 | 修复 | 证据 |
 |---|---|---|---|
-| B1 | zip/tar 压缩必失败 | `add()` 抽出纯函数 `add_args()`，加格式开关矩阵：`-ms`/`-m0`/`-mhe`/`-up` 仅 7z | 单测 `argv_zip_has_no_7z_only_switches`、`argv_tar_has_no_compression_switches`；实测 `7z a -tzip -mx5 -r -- /tmp/rar/rar.zip .` → 生成 2,567,178 字节 zip |
+| B1 | zip/tar 压缩必失败 | `add()` 抽出纯函数 `add_args()`，加格式开关矩阵：`-ms`/`-m0`/`-mhe`/`-up` 仅 7z | 单测 `argv_zip_has_no_7z_only_switches`、`argv_tar_has_no_compression_switches`；实测 `7z a -tzip -mx5 -r -- /tmp/<演示目录>/rar.zip .` → 生成 2,567,178 字节 zip |
 | B2 | 「不保留文件夹结构」/归档内查看必失败 | 扁平化改用 `e` 命令（不是 `x -e`） | 单测 `argv_flat_extract_uses_e_command`；实测 argv 为 `7z e -o… -aoa -- plain.7z`，产出 `a.txt/b.bin/c.txt` 平铺 |
 | B3 | PPMd/Deflate 必失败 | `method_switch()`：只有 LZMA/LZMA2 带 `:d=`，PPMd/Deflate 不带 | 单测 `argv_method_switches`；实测 `-m0=PPMd` / `-m0=Deflate` 均 exit 0 |
 | B4 | 更新方式「刷新」必失败 | `UPDATE_SWITCHES` 改为合法位组合，并加断言测试 | 单测 `argv_update_switches_are_legal` 逐位校验 p,q∈{0,1,3} / r∈{0,2,3} / x,y,z∈{0..3} |

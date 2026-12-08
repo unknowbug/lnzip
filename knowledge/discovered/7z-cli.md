@@ -69,9 +69,9 @@ stdout: "  0M Scan\b\b\b\b...  \b\b\b  47%\b\b\b\b    \b\b\b\b- src/a.txt"
 ## 6. 源路径不能等于工作目录
 
 ```
-cd /tmp/rar && 7z a -r -- rar.7z /tmp/rar
+cd /tmp/<演示目录> && 7z a -r -- rar.7z /tmp/<演示目录>
 ```
-7z 会把 `/tmp/rar` 当成扫描根，实际递归整个 `/tmp`（含无权限的 systemd-private 目录），
+7z 会把 `/tmp/<演示目录>` 当成扫描根，实际递归整个 `/tmp`（含无权限的 systemd-private 目录），
 产生大量 `WARNING: errno=2/13`。正确写法：`7z a -- rar.7z .`（cwd 即目标目录，用 `.`）。
 
 ## 6.5 开关-格式矩阵（r1 审查后用测试锁定，`seven.rs` 有单测）
@@ -93,8 +93,8 @@ cd /tmp/rar && 7z a -r -- rar.7z /tmp/rar
 **`-r` 与裸名（r2 审查发现，代价最大的一个坑）**：
 
 ```
-cd /tmp/rt && 7z a -- out.7z want      → want/ want/a.txt want/inner/...   ✅
-cd /tmp/rt && 7z a -r -- out.7z want   → 额外收入 sub1/want/、sub2/deep/want/  ❌
+cd /tmp/<演示目录> && 7z a -- out.7z want      → want/ want/a.txt want/inner/...   ✅
+cd /tmp/<演示目录> && 7z a -r -- out.7z want   → 额外收入 sub1/want/、sub2/deep/want/  ❌
 ```
 原因：`-r` 把裸名当**递归通配**，凡同级及更深处同名目录一并匹配。
 默认（不加 `-r`）本来就会进入被点名目录并递归，所以「包含子文件夹」= 不加开关，
@@ -117,8 +117,8 @@ cd /tmp/rt && 7z a -r -- out.7z want   → 额外收入 sub1/want/、sub2/deep/w
 ## 6.6 口令错误在 stdout，且被 `\b` 切成两行
 
 ```
-7z x -o/tmp/o3 -y -p -bsp1 -bb1 -bso0 -bse1 -aoa -- secret.7z
-stdout: "…\bERROR: /tmp/rar/secret.7z\r\nCannot open encrypted archive. Wrong password?\n…"
+7z x -o/tmp/<演示目录> -y -p -bsp1 -bb1 -bso0 -bse1 -aoa -- secret.7z
+stdout: "…\bERROR: /tmp/<演示目录>/secret.7z\r\nCannot open encrypted archive. Wrong password?\n…"
 stderr: (空)
 ```
 - 即使加了 `-bse1`，口令错误仍在 **stdout**；

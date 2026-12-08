@@ -138,7 +138,7 @@ LNZIP_DEBUG_KEYS=1 ./target/release/lnzip  # 打印按键事件
 
 ```
 [Passwords]
-0=work<US>secret.7z<US>1f340766499f      # 描述 / 用于 / 混淆口令
+0=<描述><US><用于><US><混淆口令>        # 描述 / 用于 / 混淆口令
 ```
 
 ## ZIP 拼接修复（伪装包）

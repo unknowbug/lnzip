@@ -12,7 +12,7 @@
 | P3 | `7z a -p enc …` | 空 `-p` 转交互式 → `Break signaled`，档案未生成（必须省略该开关） |
 | P4 | `7z x -bsp1 -bso0 -bse1` | 进度在 stdout，分隔符 `\r`/`\n`/`\x08` 混用 |
 | P5 | `7z x … -- a.7z -aoa` | `-aoa` 被当文件名，退出码 0 且零解压（静默失败） |
-| P6 | `cd /tmp/rar && 7z a -r -- rar.7z /tmp/rar` | 源路径 == cwd 时 7z 递归整个上级目录 |
+| P6 | `cd /tmp/<演示目录> && 7z a -r -- rar.7z /tmp/<演示目录>` | 源路径 == cwd 时 7z 递归整个上级目录 |
 | P7 | `7z d -p -- a.7z x` | 同上，`d` 也禁止空 `-p` |
 | P8 | `7z i` | 仅 `7zCon.sfx` 可用（控制台 SFX） |
 

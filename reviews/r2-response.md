@@ -5,13 +5,13 @@
 `add_args()` **不再发 `-r`**。实测依据（同 r2 结论）：
 
 ```
-cd /tmp/rt && 7z a -y -r -- n1.7z want   → 额外收入 sub1/want/、sub2/deep/want/
-cd /tmp/rt && 7z a -y -- n2.7z want      → 只有 want/
-cd /tmp/rt && 7z a -y -r0 -- n3.7z want  → 只有 want/
+cd /tmp/<演示目录> && 7z a -y -r -- n1.7z want   → 额外收入 sub1/want/、sub2/deep/want/
+cd /tmp/<演示目录> && 7z a -y -- n2.7z want      → 只有 want/
+cd /tmp/<演示目录> && 7z a -y -r0 -- n3.7z want  → 只有 want/
 ```
 所以「包含子文件夹」= 不加开关，「不含子文件夹」= `-r0`。回归测试 `argv_no_bare_r_switch`。
 端到端（应用内选中 `want` 后压缩）argv：
-`7z a -t7z -mx5 -y … -ms=on -m0=LZMA2:d=16m -- /tmp/n1t/want.7z want`
+`7z a -t7z -mx5 -y … -ms=on -m0=LZMA2:d=16m -- /tmp/<演示目录>/want.7z want`
 归档内容仅 `want/ want/a.txt want/inner want/inner/i.txt` ✅
 
 ## B4（部分闭合 → 改口径）
