@@ -53,7 +53,9 @@ jobs:
           GITCODE_REPO: lnzip
         run: |
           set -euxo pipefail
-          git fetch --tags --prune origin
+          # checkout（fetch-depth:0）已经把 heads 与 tags 都取全了；再 fetch --tags 会因为
+          # 本地 tag 与远端 tag 对象不一致报 "would clobber existing tag"，这里只做兜底。
+          git fetch --tags --prune --force origin || true
           URL="https://${GITCODE_USER}:${GITCODE_TOKEN}@gitcode.com/${GITCODE_OWNER}/${GITCODE_REPO}.git"
           # 直接从远端跟踪引用推，不去动本地分支：tag 事件下 checkout 是 detached HEAD，
           # 任何 git branch -f 都可能撞 worktree 或干脆没得推。
