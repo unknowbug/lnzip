@@ -52,7 +52,7 @@ pub struct EnterPassword {
     pub drop_open: bool,
 }
 
-/// 下拉里的一项：要么是密码管理器里的条目，要么是本次会话用过的口令
+/// 下拉里的一项：已记录的密码 / 本次会话用过的口令
 enum PwPick {
     Stored(usize),
     Recent(usize),
@@ -203,38 +203,36 @@ pub fn draw_enter(app: &mut App, ctx: &egui::Context, d: &mut EnterPassword, rec
     if d.drop_open {
         let items: Vec<(w::MenuItem, Option<PwPick>)> = {
             let mut v: Vec<(w::MenuItem, Option<PwPick>)> = Vec::new();
-            if app.pw.entries.is_empty() && app.pw.recent.is_empty() {
+            let show_now = d.show;
+            let mut push_pw = |pw: &str, v: &mut Vec<(w::MenuItem, Option<PwPick>)>, pick: PwPick| {
+                let text = if show_now {
+                    pw.to_string()
+                } else {
+                    crate::passwords::PasswordStore::mask(pw)
+                };
+                v.push((w::MenuItem::item(text, ""), Some(pick)));
+            };
+            // 已记录的密码（只显示口令本身，不带文件名/描述）
+            for (i, e) in app.pw.entries.iter().enumerate() {
+                push_pw(&e.password, &mut v, PwPick::Stored(i));
+            }
+            // 本次会话用过的（未记录的）
+            let mut sep_done = false;
+            for (i, p) in app.pw.recent.iter().enumerate() {
+                if app.pw.entries.iter().any(|e| &e.password == p) {
+                    continue;
+                }
+                if !sep_done && !v.is_empty() {
+                    v.push((w::MenuItem::sep(), None));
+                    sep_done = true;
+                }
+                push_pw(p, &mut v, PwPick::Recent(i));
+            }
+            if v.is_empty() {
                 v.push((
                     w::MenuItem::disabled("（还没有记录密码：勾选下面的选项即可保存）"),
                     None,
                 ));
-            } else {
-                // 已记录的密码：一条一行，描述 + 掩码
-                for (i, e) in app.pw.entries.iter().enumerate() {
-                    let label = format!(
-                        "{}    {}",
-                        if e.desc.is_empty() { "（无描述）" } else { &e.desc },
-                        crate::passwords::PasswordStore::mask(&e.password)
-                    );
-                    let mut it = w::MenuItem::item(label, "");
-                    if !e.used_for.is_empty() {
-                        it = it.with_accel(e.used_for.clone());
-                    }
-                    v.push((it, Some(PwPick::Stored(i))));
-                }
-                // 本次会话用过的口令（未记录到管理器的）
-                let mut added_sep = false;
-                for (i, p) in app.pw.recent.iter().enumerate() {
-                    if app.pw.entries.iter().any(|e| &e.password == p) {
-                        continue;
-                    }
-                    if !added_sep && !v.is_empty() {
-                        v.push((w::MenuItem::sep(), None));
-                        added_sep = true;
-                    }
-                    let label = format!("本次用过    {}", crate::passwords::PasswordStore::mask(p));
-                    v.push((w::MenuItem::item(label, ""), Some(PwPick::Recent(i))));
-                }
             }
             v
         };
@@ -637,7 +635,7 @@ impl EditDialog {
             desc: String::new(),
             pw: String::new(),
             used_for: String::new(),
-            show: true,
+            show: false,
             error: None,
             focus_once: true,
         }
