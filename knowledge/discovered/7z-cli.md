@@ -79,7 +79,7 @@ cd /tmp/rar && 7z a -r -- rar.7z /tmp/rar
 | 开关 | 7z | zip | tar | 备注 |
 |---|---|---|---|---|
 | `-ms=on/off`（固实） | ✅ | ❌ `E_INVALIDARG` | ❌ | 仅 7z |
-| `-m0=LZMA2:d=16m` | ✅ | ❌ | ❌ | zip 只认 `-m0=Deflate` |
+| `-m0=LZMA2:d=16m` | ✅ | ❌ | ❌ | zip 只认 `-m0=Deflate`；**与 `-mx0` 同时给出时显式方法会覆盖「仅储存」，档案照样被压缩** |
 | `-m0=LZMA:d=16m` | ✅ | ❌ | ❌ | |
 | `-m0=PPMd`（不带 `:d=`） | ✅ | ❌ | ❌ | 带 `:d=` → `E_INVALIDARG` |
 | `-m0=Deflate`（不带 `:d=`） | ✅ | ✅ | ❌ | 带 `:d=` → `E_INVALIDARG` |

@@ -95,6 +95,7 @@ pub fn draw(app: &mut App, ctx: &egui::Context, dlg: &mut Dialog, rect: Rect, to
         Dialog::PasswordManager(d) => crate::dialogs_password::draw_manager(app, ctx, d, rect),
         Dialog::PasswordEdit(d) => crate::dialogs_password::draw_edit(app, ctx, d, rect),
         Dialog::Info(d) => crate::dialogs_misc::draw_info(app, ctx, d, rect),
+        Dialog::Estimate(d) => crate::dialogs_misc::draw_estimate(app, ctx, d, rect),
         Dialog::About => crate::dialogs_misc::draw_about(app, ctx, rect),
         Dialog::Options(d) => crate::dialogs_misc::draw_options(app, ctx, d, rect),
         Dialog::Find(d) => crate::dialogs_misc::draw_find(app, ctx, d, rect),

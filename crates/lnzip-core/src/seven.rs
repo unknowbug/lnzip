@@ -380,8 +380,11 @@ pub fn add_args(archive: &Path, sources: &[PathBuf], opts: &AddOptions) -> (Vec<
     // 7z 专有：固实 / 压缩方法 / 更新方式
     if is_7z_format(fmt) {
         args.push(if opts.solid { "-ms=on".into() } else { "-ms=off".into() });
-        if let Some(m) = method_switch(&opts.method, &opts.dict) {
-            args.push(m);
+        // 仅储存（-mx0）时不能再显式给 `-m0=`：显式方法会覆盖 -mx0，档案照样被压缩
+        if opts.level > 0 {
+            if let Some(m) = method_switch(&opts.method, &opts.dict) {
+                args.push(m);
+            }
         }
         if opts.update > 0 {
             args.push(UPDATE_SWITCHES[(opts.update as usize).min(UPDATE_SWITCHES.len() - 1)].to_string());
@@ -851,6 +854,16 @@ mod tests {
             assert!(!joined.contains(bad), "tar 不该出现 {bad}: {joined}");
         }
         assert!(joined.contains("-ttar"));
+    }
+
+    #[test]
+    fn argv_store_level_has_no_m0() {
+        let mut opts = AddOptions::default();
+        opts.level = 0; // 仅储存
+        let (args, _) = add_args(Path::new("/t/a.7z"), &[PathBuf::from("/t/x")], &opts);
+        let joined = args.join(" ");
+        assert!(joined.contains("-mx0"), "{joined}");
+        assert!(!joined.contains("-m0="), "仅储存不能带 -m0：{joined}");
     }
 
     #[test]

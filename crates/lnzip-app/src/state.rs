@@ -214,9 +214,20 @@ impl ArchiveView {
 // 后台任务
 // ---------------------------------------------------------------------------
 
+/// 「估计」的一行结果
+#[derive(Clone, Debug)]
+pub struct EstimateRow {
+    pub label: String,
+    pub level: u32,
+    pub packed: u64,
+    pub ratio: f32,
+    pub secs: f32,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TaskKind {
     List,
+    Estimate,
     Add,
     Extract,
     Test,
@@ -227,6 +238,7 @@ impl TaskKind {
     pub fn title(self) -> &'static str {
         match self {
             TaskKind::List => "正在扫描压缩文件内容",
+            TaskKind::Estimate => "正在估计压缩率",
             TaskKind::Add => "正在创建压缩文件",
             TaskKind::Extract => "正在解压",
             TaskKind::Test => "正在测试压缩文件",
@@ -242,6 +254,8 @@ pub enum TaskEvent {
     Log(String),
     /// 列举结果（大结构，直接走通道，不放 TLS）
     Listing(PathBuf, lnzip_core::model::Listing, Option<String>),
+    /// 「估计」结果
+    Estimate(u64, Vec<EstimateRow>),
     Done(Result<i32, String>),
 }
 
@@ -298,6 +312,8 @@ pub struct Task {
     pub add_post: AddPost,
     /// 压缩前目标档案是否已存在（取消时据此清理半成品）
     pub archive_existed: bool,
+    /// 「估计」的结果：输入总量 + 各压缩方式的试算
+    pub estimate: Option<(u64, Vec<EstimateRow>)>,
 }
 
 impl Task {
@@ -356,6 +372,7 @@ pub enum Dialog {
     PasswordManager(Box<crate::dialogs_password::ManagerDialog>),
     PasswordEdit(Box<crate::dialogs_password::EditDialog>),
     Info(Box<crate::dialogs_misc::InfoDialog>),
+    Estimate(Box<crate::dialogs_misc::EstimateDialog>),
     About,
     Options(Box<crate::dialogs_misc::OptionsDialog>),
     Find(Box<crate::dialogs_misc::FindDialog>),
@@ -373,6 +390,7 @@ impl Dialog {
             Dialog::PasswordManager(_) => "密码管理器",
             Dialog::PasswordEdit(d) => d.title(),
             Dialog::Info(_) => "信息",
+            Dialog::Estimate(_) => "估计压缩",
             Dialog::About => "关于 Lnzip",
             Dialog::Options(_) => "设置",
             Dialog::Find(_) => "查找",
@@ -390,6 +408,7 @@ impl Dialog {
             Dialog::PasswordManager(_) => egui::vec2(524.0, 330.0),
             Dialog::PasswordEdit(_) => egui::vec2(392.0, 226.0),
             Dialog::Info(_) => egui::vec2(420.0, 286.0),
+            Dialog::Estimate(_) => egui::vec2(470.0, 316.0),
             Dialog::About => egui::vec2(392.0, 236.0),
             Dialog::Options(_) => egui::vec2(430.0, 300.0),
             Dialog::Find(_) => egui::vec2(380.0, 168.0),

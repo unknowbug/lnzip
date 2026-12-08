@@ -496,6 +496,7 @@ impl App {
             out_dir,
             list_result: None,
             add_post: AddPost::default(),
+            estimate: None,
         });
     }
 
@@ -522,6 +523,9 @@ impl App {
                 }
                 Ok(TaskEvent::Listing(p, listing, pw)) => {
                     task.list_result = Some((p, listing, pw));
+                }
+                Ok(TaskEvent::Estimate(total, rows)) => {
+                    task.estimate = Some((total, rows));
                 }
                 Ok(TaskEvent::Done(r)) => {
                     done = Some(r);
@@ -554,6 +558,7 @@ impl App {
         let out_dir = task.out_dir.clone();
         let used_password = task.used_password.clone();
         let list_result = task.list_result.clone();
+        let estimate = task.estimate.clone();
         let add_post = task.add_post.clone();
 
         let cancelled = task.cancel.load(Ordering::SeqCst);
@@ -641,6 +646,14 @@ impl App {
                     self.msg = "测试完成，压缩文件没有错误".to_string();
                     self.message("测试", "测试完成，没有发现错误。");
                 }
+                TaskKind::Estimate => {
+                    self.msg = "估计完成".to_string();
+                    if let Some((total, rows)) = estimate {
+                        self.push_dialog(Dialog::Estimate(Box::new(
+                            crate::dialogs_misc::EstimateDialog::new(total, rows),
+                        )));
+                    }
+                }
                 TaskKind::Delete => {
                     self.msg = "删除完成".to_string();
                     if self.archive.is_some() {
@@ -680,6 +693,93 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// 「估计」：对选中项按 4 档压缩方式各压一次到临时文件，报大小/压缩率/用时
+    pub fn start_estimate(&mut self) {
+        let Some(seven) = self.seven.clone() else {
+            self.message("Lnzip", "未找到 7z 命令。");
+            return;
+        };
+        // 源：选中项；没选中就用当前目录（归档内无法估计，WinRAR 同样只能对磁盘文件估计）
+        let mut sources: Vec<PathBuf> = if self.archive.is_none() {
+            self.selected_rows().iter().map(|r| r.path.clone()).collect()
+        } else {
+            Vec::new()
+        };
+        if sources.is_empty() {
+            if self.archive.is_some() {
+                self.msg = "请先在文件列表中选择要估计的文件".to_string();
+                return;
+            }
+            sources.push(self.cwd.clone());
+        }
+        let total: u64 = sources.iter().map(|p| dir_bytes(p)).sum();
+        if total == 0 {
+            self.msg = "选中的对象为空".to_string();
+            return;
+        }
+        let base = self.cwd.clone();
+        let mut opts = lnzip_core::seven::AddOptions {
+            format: "7z".into(),
+            work_dir: Some(base.clone()),
+            ..Default::default()
+        };
+        opts.password = None;
+
+        self.spawn_task(
+            TaskKind::Estimate,
+            format!("{} 个对象", sources.len()),
+            total,
+            PostAction::None,
+            Vec::new(),
+            None,
+            None,
+            move |seven: SevenZip, cancel: Arc<AtomicBool>, tx: Sender<TaskEvent>| {
+                const LEVELS: [(u32, &str); 4] = [(0, "仅储存"), (1, "最快"), (5, "标准"), (9, "最好")];
+                let n = LEVELS.len() as u32;
+                let mut rows: Vec<crate::state::EstimateRow> = Vec::new();
+                let tmp = std::env::temp_dir().join(format!("lnzip-est-{}.7z", std::process::id()));
+                for (i, (lvl, name)) in LEVELS.iter().enumerate() {
+                    let _ = std::fs::remove_file(&tmp);
+                    let mut o = opts.clone();
+                    o.level = *lvl;
+                    let t0 = std::time::Instant::now();
+                    let base_pct = i as u32 * 100 / n;
+                    let span = 100 / n;
+                    let cb_tx = tx.clone();
+                    let r = seven.add(&tmp, &sources, &o, &cancel, move |e| {
+                        if let Event::Percent(p) = e {
+                            let _ = cb_tx.send(TaskEvent::Percent(base_pct + p * span / 100));
+                        }
+                    });
+                    if cancel.load(Ordering::SeqCst) {
+                        let _ = std::fs::remove_file(&tmp);
+                        let _ = tx.send(TaskEvent::Done(Err("已取消".into())));
+                        return;
+                    }
+                    let secs = t0.elapsed().as_secs_f32();
+                    let packed = std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);
+                    let ratio = if total > 0 {
+                        (100.0 - (packed as f64 / total as f64) * 100.0).clamp(0.0, 100.0) as f32
+                    } else {
+                        0.0
+                    };
+                    let _ = tx.send(TaskEvent::Item(format!("{name}：{}", lnzip_core::model::format_bytes_compact(packed))));
+                    rows.push(crate::state::EstimateRow {
+                        label: name.to_string(),
+                        level: *lvl,
+                        packed,
+                        ratio,
+                        secs,
+                    });
+                    let _ = r;
+                }
+                let _ = std::fs::remove_file(&tmp);
+                let _ = tx.send(TaskEvent::Estimate(total, rows));
+                let _ = tx.send(TaskEvent::Done(Ok(0)));
+            },
+        );
     }
 
     /// 需要口令：弹「输入密码」，并按任务类型带上重试范围
@@ -821,9 +921,7 @@ impl App {
             Act::TbDelete => self.delete_selected(),
             Act::TbFind => self.push_dialog(Dialog::Find(Box::new(crate::dialogs_misc::FindDialog::new()))),
             Act::TbInfo => self.open_info(),
-            Act::TbEstimate => {
-                self.msg = "估计：请先在压缩对话框中选择文件".to_string();
-            }
+            Act::TbEstimate => self.start_estimate(),
             Act::TbVirus | Act::TbComment | Act::TbProtect => {
                 self.msg = "该功能需要 Windows 组件或在 7z 中不可用".to_string();
             }

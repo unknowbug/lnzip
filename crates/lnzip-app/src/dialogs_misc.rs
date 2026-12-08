@@ -268,6 +268,119 @@ fn font_font() -> egui::FontId {
 }
 
 // ---------------------------------------------------------------------------
+// 估计压缩（WinRAR「估计」）：对同一批文件按不同压缩方式各压一次，报大小/压缩率/用时
+// ---------------------------------------------------------------------------
+
+pub struct EstimateDialog {
+    pub total: u64,
+    pub rows: Vec<crate::state::EstimateRow>,
+    pub scroll: f32,
+}
+
+impl EstimateDialog {
+    pub fn new(total: u64, rows: Vec<crate::state::EstimateRow>) -> Self {
+        Self { total, rows, scroll: 0.0 }
+    }
+}
+
+pub fn draw_estimate(app: &mut App, ctx: &egui::Context, d: &mut EstimateDialog, rect: Rect) -> bool {
+    let mut close = false;
+    let mut start_add = false;
+    crate::dialogs::ui_at(ctx, egui::Id::unique(("estdlg", rect.left() as i32)), rect, |ui| {
+        let (body, x) = crate::dialogs::frame(ui, rect, "估计压缩");
+        if x {
+            close = true;
+        }
+        let p = ui.painter().with_clip_rect(body);
+        p.text(
+            pos2(body.left(), body.top() + 6.0),
+            Align2::LEFT_CENTER,
+            format!(
+                "输入：{}（{} 档压缩方式实测，均压缩到临时文件后立即删除）",
+                lnzip_core::model::format_bytes_compact(d.total),
+                d.rows.len()
+            ),
+            font(),
+            TEXT,
+        );
+
+        // 表头
+        let head = Rect::from_min_size(pos2(body.left(), body.top() + 20.0), vec2(body.width(), HEADER_H));
+        w::raised(&ui.painter(), head, FACE);
+        let cols = [110.0f32, 120.0, 100.0];
+        let x1 = head.left() + cols[0];
+        let x2 = x1 + cols[1];
+        let x3 = x2 + cols[2];
+        let hp = ui.painter().with_clip_rect(head);
+        hp.text(pos2(head.left() + 4.0, head.center().y), Align2::LEFT_CENTER, "压缩方式", font(), TEXT);
+        w::vline(&hp, x1, head.top() + 2.0, head.bottom() - 2.0, SHADOW);
+        hp.text(pos2(x1 + 4.0, head.center().y), Align2::LEFT_CENTER, "大小", font(), TEXT);
+        w::vline(&hp, x2, head.top() + 2.0, head.bottom() - 2.0, SHADOW);
+        hp.text(pos2(x2 + 4.0, head.center().y), Align2::LEFT_CENTER, "压缩率", font(), TEXT);
+        w::vline(&hp, x3, head.top() + 2.0, head.bottom() - 2.0, SHADOW);
+        hp.text(pos2(x3 + 4.0, head.center().y), Align2::LEFT_CENTER, "用时", font(), TEXT);
+
+        // 行
+        let list = Rect::from_min_max(pos2(body.left(), head.bottom()), pos2(body.right(), body.bottom() - 40.0));
+        w::sunken(&ui.painter(), list, LIST_BG);
+        let lp = ui.painter().with_clip_rect(list.shrink(1.0));
+        let mut y = list.top() + 1.0;
+        for r in &d.rows {
+            if y + ROW_H > list.bottom() {
+                break;
+            }
+            let rr = Rect::from_min_size(pos2(list.left() + 1.0, y), vec2(list.width() - 2.0, ROW_H));
+            lp.text(pos2(rr.left() + 4.0, rr.center().y), Align2::LEFT_CENTER, r.label.clone(), font(), TEXT);
+            lp.text(
+                pos2(x1 + 4.0, rr.center().y),
+                Align2::LEFT_CENTER,
+                format!(
+                    "{} ({})",
+                    lnzip_core::model::format_bytes_compact(r.packed),
+                    lnzip_core::model::format_bytes_grouped(r.packed)
+                ),
+                font(),
+                TEXT,
+            );
+            lp.text(pos2(x2 + 4.0, rr.center().y), Align2::LEFT_CENTER, format!("{:.0}%", r.ratio), font(), TEXT);
+            lp.text(pos2(x3 + 4.0, rr.center().y), Align2::LEFT_CENTER, format!("{:.2} 秒", r.secs), font(), TEXT);
+            w::hline(&lp, rr.left(), rr.right(), rr.bottom(), LIGHT);
+            y += ROW_H;
+        }
+
+        // 结论行
+        if let Some(best) = d.rows.iter().min_by_key(|r| r.packed) {
+            let txt = format!(
+                "最小结果：{} 档，{}（省 {}）",
+                best.label,
+                lnzip_core::model::format_bytes_compact(best.packed),
+                lnzip_core::model::format_bytes_compact(d.total.saturating_sub(best.packed))
+            );
+            ui.painter().with_clip_rect(body).text(
+                pos2(body.left(), list.bottom() + 12.0),
+                Align2::LEFT_CENTER,
+                w::ellipsize(ui, &txt, font(), body.width()),
+                font(),
+                TEXT,
+            );
+        }
+
+        let row = crate::dialogs::button_row_rect(rect);
+        if let Some(i) = crate::dialogs::buttons(ui, row, &["压缩…", "关闭"], Some(1)) {
+            match i {
+                0 => start_add = true,
+                _ => close = true,
+            }
+        }
+    });
+    if start_add {
+        app.open_add_dialog(false);
+        return true;
+    }
+    close
+}
+
+// ---------------------------------------------------------------------------
 // 设置
 // ---------------------------------------------------------------------------
 
