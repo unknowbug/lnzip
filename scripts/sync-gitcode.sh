@@ -13,8 +13,8 @@
 #   2) HTTPS 令牌：export GITCODE_USER=<用户名> GITCODE_TOKEN=<访问令牌>
 #
 # 说明：
-#   * 用 `git push --mirror`，远程的 branches/tags 会与本地完全一致
-#     （多出来的 ref 会被删除，这正是"镜像"该有的行为）。
+#   * 推送 heads 与 tags 两个命名空间（配 --force --prune），远程的 branches/tags
+#     会与本地完全一致；不用 --mirror 是为了避免把 refs/remotes/* 也推上去。
 #   * 令牌只出现在这一次 push 的命令行里，不会写进 .git/config。
 #   * 本脚本不改动本地任何提交，只做推送。
 set -euo pipefail
@@ -72,7 +72,7 @@ echo "==> 本地分支：$(git branch --show-current 2>/dev/null || echo '(detac
 if [ "$DRY" = "1" ]; then
   echo "==> [dry-run] 将要镜像推送的 refs："
   git for-each-ref --format='    %(refname:short)  %(objectname:short)' refs/heads refs/tags
-  echo "==> [dry-run] git push --mirror → ${HTTPS_URL}（认证方式：${MODE}）"
+  echo "==> [dry-run] git push --force --prune → ${HTTPS_URL}（heads + tags，认证方式：${MODE}）"
   exit 0
 fi
 
@@ -124,8 +124,12 @@ case "$MODE" in
 esac
 
 echo "==> 推送中…"
+# 不用 --mirror：它会把 refs/remotes/origin/main 之类也当成待推 ref（GitCode 上会多出怪 ref）。
+# 显式指定 heads + tags 两个命名空间，配 --prune 达到同样的镜像效果。
 set +e
-git push --mirror "$TARGET" 2>&1 | sed -E 's#https://[^@/]+@#https://***@#g'
+git push --force --prune "$TARGET" \
+    '+refs/heads/*:refs/heads/*' \
+    '+refs/tags/*:refs/tags/*' 2>&1 | sed -E 's#https://[^@/]+@#https://***@#g'
 rc=${PIPESTATUS[0]}
 set -e
 
