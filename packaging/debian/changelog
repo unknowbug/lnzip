@@ -1,3 +1,11 @@
+lnzip (1.2.7-1) unstable; urgency=medium
+
+  * CI：GitHub Actions 打 tag 时把 .deb 挂到 Release 需要写权限，
+    给 workflow 显式声明 `permissions: contents: write`
+    （之前默认只读，报 "Resource not accessible by integration"）。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Mon, 08 Dec 2026 23:30:00 +0800
+
 lnzip (1.2.6-1) unstable; urgency=medium
 
   * 对话框里的下拉框改成真正的下拉列表（点击弹出候选项，选中即生效）；
