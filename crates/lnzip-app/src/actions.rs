@@ -323,18 +323,14 @@ impl App {
                 &cancel,
                 |_| {},
             )
-            .map(|c| c)
         } else if let Some(seven) = self.seven.clone() {
             let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            seven
-                .extract(archive, &stage, names, opts, &cancel, |_| {})
-                .map(|c| c)
+            seven.extract(archive, &stage, names, opts, &cancel, |_| {})
         } else {
             Err(lnzip_core::seven::SevenError::NotFound)
         };
 
-        let ok;
-        match res {
+        let ok = match res {
             Ok(code) if code <= 1 => {
                 let roots = selection::roots(names, &anchor);
                 let mut all = true;
@@ -359,10 +355,10 @@ impl App {
                         all = false;
                     }
                 }
-                ok = all;
+                all
             }
-            _ => ok = false,
-        }
+            _ => false,
+        };
         let _ = std::fs::remove_dir_all(&stage);
         if ok {
             self.msg = "解压完成".to_string();
