@@ -618,6 +618,9 @@ impl App {
 
     pub fn push_dialog(&mut self, d: Dialog) {
         self.dialogs.push(d);
+        if std::env::var_os("LNZIP_DEBUG").is_some() {
+            eprintln!("[dlg] push -> 栈深 {}", self.dialogs.len());
+        }
     }
 
 
