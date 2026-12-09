@@ -804,7 +804,17 @@ impl App {
         if let Some(r) = done {
             task.finished = Some(r);
         }
+        // 看门狗：已经请求取消、但工作线程 2 秒内没交回结果（例如子进程卡住），
+        // 就强制清掉任务，否则进度遮挡层会一直盖在界面上（对话框点不动）。
+        if let Some(t0) = self.cancel_requested_at {
+            if t0.elapsed().as_secs() >= 2 && self.task.is_some() {
+                self.task = None;
+                self.cancel_requested_at = None;
+                self.msg = "已取消（工作线程未响应，已强制结束）".to_string();
+            }
+        }
         if self.task.as_ref().map(|t| t.finished.is_some()).unwrap_or(false) {
+            self.cancel_requested_at = None;
             self.finish_task(ctx);
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(50));

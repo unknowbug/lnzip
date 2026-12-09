@@ -75,8 +75,11 @@ impl eframe::App for App {
             self.window_rect =
                 Rect::from_min_max(pos2(full.left(), full.top() + TITLEBAR_H), full.max);
             self.draw_menu_popup(&ctx);
-            self.draw_dialogs(&ctx);
+            // 顺序很重要：先画进度（含遮挡层），再画对话框。
+            // 反过来时，任务未及时清空会让进度遮挡层盖住对话框 —— 表现为
+            // 「取消解压后再打开解压框，什么都点不了」（用户实测）。
             self.draw_progress(&ctx);
+            self.draw_dialogs(&ctx);
             // 标题栏拖动（最上层，进度框/对话框开着也能拖）
             let _ = crate::window::handle_title(&ctx, full, crate::window::Kind::Compact, false);
             // 没有任务也没有对话框了就退出
@@ -101,8 +104,9 @@ impl eframe::App for App {
         self.draw_ctx_menu(&ctx);
         self.draw_menu_popup(&ctx);
         self.draw_path_popup(&ctx);
-        self.draw_dialogs(&ctx);
+        // 同上：进度在对话框之下
         self.draw_progress(&ctx);
+        self.draw_dialogs(&ctx);
         if crate::window::handle_title(&ctx, full, crate::window::Kind::Main, self.maximized)
             == crate::window::TitleAction::ToggleMax
         {
@@ -623,6 +627,10 @@ impl App {
         // pop() 会弹掉刚推入的那个，原对话框留在栈里 —— 用户看到的就是
         // 「点确定毫无反应」（实测于 RAR 解压到冲突目录）。
         let mut close_idx: Option<usize> = None;
+        if std::env::var_os("LNZIP_DEBUG").is_some() {
+            let names: Vec<&str> = self.dialogs.iter().map(|d| d.title()).collect();
+            eprintln!("[dialogs] n={n} {names:?}");
+        }
         for i in 0..n {
             let is_top = i + 1 == n;
             let mut dlg = std::mem::replace(&mut self.dialogs[i], Dialog::None);
@@ -819,6 +827,7 @@ impl App {
             if let Some(t) = &self.task {
                 t.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
             }
+            self.cancel_requested_at = Some(std::time::Instant::now());
         }
     }
 

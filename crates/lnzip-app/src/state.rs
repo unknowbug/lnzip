@@ -546,6 +546,8 @@ pub struct App {
     pub maximized: bool,
     /// 启动时要设置一次窗口位置（首帧发送 OuterPosition 后清空）
     pub pending_pos: std::cell::Cell<Option<(f32, f32)>>,
+    /// 取消请求发出的时刻（用于看门狗：线程不响应时强制清任务）
+    pub cancel_requested_at: Option<std::time::Instant>,
     /// 「7z 不支持该方法 → 换 unrar」这类自动重试的次数上限（防打转）
     pub unsupported_retries: u32,
     /// 防重复解压的死循环闸门：(档案, 目标, 次数, 首次时刻)
@@ -605,6 +607,7 @@ impl App {
             pos_saved_at: std::cell::Cell::new(std::time::Instant::now()),
             extract_guard: None,
             unsupported_retries: 0,
+            cancel_requested_at: None,
             caption_font,
         };
         app.reload();
