@@ -1,3 +1,11 @@
+lnzip (1.4.4-1) UNRELEASED; urgency=medium
+
+  * 在档案管理器中打开档案后点「解压」，默认目标改为**档案所在文件夹**，
+    不再自动补一层 `<档案名>/`；未打开档案（对列表中的压缩文件直接解压）
+    仍为「当前目录/<档案名>」。右键「Lnzip 解压」走独立面板，保持原默认。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Tue, 09 Dec 2026 16:10:00 +0800
+
 lnzip (1.4.3-1) UNRELEASED; urgency=medium
 
   * 修「取消解压后再打开对话框点不动」：进度框（含整窗遮挡层）原来画在对话框**之后**，

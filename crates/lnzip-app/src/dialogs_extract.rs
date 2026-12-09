@@ -92,7 +92,17 @@ impl ExtractDialog {
             .file_stem()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| "解压".into());
-        let dest = app.cwd.join(stem);
+        // 在档案管理器中打开档案后点「解压」：默认目标 = **档案所在文件夹**，
+        // 不再自动补一层 `<档案名>/`（用户口径）。未打开档案（对列表里的压缩文件
+        // 解压）时仍用 `当前目录/<档案名>`。
+        let dest = match &app.archive {
+            Some(a) => a
+                .path
+                .parent()
+                .map(|p| p.to_path_buf())
+                .unwrap_or_else(|| app.cwd.clone()),
+            None => app.cwd.join(&stem),
+        };
         let mut tree: Vec<(String, PathBuf)> = Vec::new();
         for (label, p) in [
             ("主目录", sys::home()),
