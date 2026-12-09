@@ -9,6 +9,13 @@ use crate::state::{App, Dialog};
 /// 画对话框外框，返回 (内容区, 是否请求关闭)
 /// 紧凑模式标记：对话框直接长在窗口里，不再自带标题条与阴影
 /// （用户要的"独立窗口"——WinRAR 的解压窗口就是一个窗口，不是窗口套窗口）。
+/// 当前对话框实例的代次：用来让对话框内部的临时状态（如下拉展开标记）
+/// 不跨实例残留——否则「展开下拉 → 取消 → 重新打开」会把展开状态带回来，
+/// 盖住对话框，看起来像「点什么都点不了」。
+pub fn dlg_gen(ctx: &egui::Context) -> u32 {
+    ctx.data(|d| d.get_temp::<u32>(egui::Id::unique("dlg-gen")).unwrap_or(0))
+}
+
 pub fn set_frameless(ctx: &egui::Context, on: bool) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("dlg-frameless"), on));
 }
@@ -128,6 +135,7 @@ pub fn draw(
     {
         return true;
     }
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("dlg-gen"), app.dialog_gen));
     set_frameless(ctx, compact);
     match dlg {
         Dialog::Add(d) => crate::dialogs_add::draw(app, ctx, d, rect),

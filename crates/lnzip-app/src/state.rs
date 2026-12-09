@@ -546,6 +546,10 @@ pub struct App {
     pub maximized: bool,
     /// 启动时要设置一次窗口位置（首帧发送 OuterPosition 后清空）
     pub pending_pos: std::cell::Cell<Option<(f32, f32)>>,
+    /// 每个对话框实例的代次：用于让对话框内部的临时状态（例如下拉框展开标记）
+    /// 不跨实例残留。否则「打开下拉 → 取消对话框 → 重新打开」时，下拉会带着
+    /// 上次的展开状态一起回来，盖住对话框，表现为「点什么都点不了」。
+    pub dialog_gen: u32,
     /// 取消请求发出的时刻（用于看门狗：线程不响应时强制清任务）
     pub cancel_requested_at: Option<std::time::Instant>,
     /// 「7z 不支持该方法 → 换 unrar」这类自动重试的次数上限（防打转）
@@ -608,6 +612,7 @@ impl App {
             extract_guard: None,
             unsupported_retries: 0,
             cancel_requested_at: None,
+            dialog_gen: 0,
             caption_font,
         };
         app.reload();
@@ -620,6 +625,7 @@ impl App {
     }
 
     pub fn push_dialog(&mut self, d: Dialog) {
+        self.dialog_gen = self.dialog_gen.wrapping_add(1);
         self.dialogs.push(d);
         if std::env::var_os("LNZIP_DEBUG").is_some() {
             eprintln!("[dlg] push -> 栈深 {}", self.dialogs.len());

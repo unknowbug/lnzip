@@ -124,7 +124,7 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut ExtractDialog, rect: Rec
     let mut close = false;
     let mut do_ok = false;
 
-    crate::dialogs::ui_at(ctx, egui::Id::unique(("extractdlg", rect.left() as i32)), rect, |ui| {
+    crate::dialogs::ui_at(ctx, egui::Id::unique(("extractdlg", rect.left() as i32, crate::dialogs::dlg_gen(ctx))), rect, |ui| {
         let (body, x) = crate::dialogs::frame(ui, rect, "解压路径和选项");
         if x {
             close = true;

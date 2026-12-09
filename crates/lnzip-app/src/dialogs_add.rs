@@ -131,7 +131,7 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut AddDialog, rect: Rect) -
     let mut do_ok = false;
     let mut open_setpw = false;
 
-    crate::dialogs::ui_at(ctx, egui::Id::unique(("adddlg", rect.left() as i32)), rect, |ui| {
+    crate::dialogs::ui_at(ctx, egui::Id::unique(("adddlg", rect.left() as i32, crate::dialogs::dlg_gen(ctx))), rect, |ui| {
         let (body, x) = crate::dialogs::frame(ui, rect, "压缩文件名和参数");
         if x {
             close = true;

@@ -85,7 +85,7 @@ pub fn draw_enter(app: &mut App, ctx: &egui::Context, d: &mut EnterPassword, rec
     let mut show_changed: Option<bool> = None;
     let mut save_changed: Option<bool> = None;
 
-    crate::dialogs::ui_at(ctx, egui::Id::unique(("enterdlg", rect.left() as i32)), rect, |ui| {
+    crate::dialogs::ui_at(ctx, egui::Id::unique(("enterdlg", rect.left() as i32, crate::dialogs::dlg_gen(ctx))), rect, |ui| {
         let (body, x) = crate::dialogs::frame(ui, rect, "输入密码");
         if x {
             close = true;
@@ -380,7 +380,7 @@ pub fn draw_set(app: &mut App, ctx: &egui::Context, d: &mut SetPassword, rect: R
     let mut do_ok = false;
     let mut open_manager = false;
 
-    crate::dialogs::ui_at(ctx, egui::Id::unique(("setpwd", rect.left() as i32)), rect, |ui| {
+    crate::dialogs::ui_at(ctx, egui::Id::unique(("setpwd", rect.left() as i32, crate::dialogs::dlg_gen(ctx))), rect, |ui| {
         let (body, x) = crate::dialogs::frame(ui, rect, "设置密码");
         if x {
             close = true;
@@ -487,7 +487,7 @@ pub fn draw_manager(app: &mut App, ctx: &egui::Context, d: &mut ManagerDialog, r
     let mut do_up = false;
     let mut do_down = false;
 
-    crate::dialogs::ui_at(ctx, egui::Id::unique(("pwmgrdlg", rect.left() as i32)), rect, |ui| {
+    crate::dialogs::ui_at(ctx, egui::Id::unique(("pwmgrdlg", rect.left() as i32, crate::dialogs::dlg_gen(ctx))), rect, |ui| {
         let (body, x) = crate::dialogs::frame(ui, rect, "密码管理器");
         if x {
             close = true;
@@ -693,7 +693,7 @@ pub fn draw_edit(app: &mut App, ctx: &egui::Context, d: &mut EditDialog, rect: R
     let mut do_ok = false;
     let title = d.title().to_string();
 
-    crate::dialogs::ui_at(ctx, egui::Id::unique(("pweditdlg", rect.left() as i32)), rect, |ui| {
+    crate::dialogs::ui_at(ctx, egui::Id::unique(("pweditdlg", rect.left() as i32, crate::dialogs::dlg_gen(ctx))), rect, |ui| {
         let (body, x) = crate::dialogs::frame(ui, rect, &title);
         if x {
             close = true;

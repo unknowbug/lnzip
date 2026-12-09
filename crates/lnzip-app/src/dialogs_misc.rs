@@ -46,7 +46,7 @@ pub fn draw_message(app: &mut App, ctx: &egui::Context, d: &mut MessageBox, rect
     let mut close = false;
     let mut ok = false;
     let mut cancel = false;
-    crate::dialogs::ui_at(ctx, egui::Id::unique(("msgdlg", rect.left() as i32)), rect, |ui| {
+    crate::dialogs::ui_at(ctx, egui::Id::unique(("msgdlg", rect.left() as i32, crate::dialogs::dlg_gen(ctx))), rect, |ui| {
         let (body, x) = crate::dialogs::frame(ui, rect, &d.title.clone());
         if x {
             cancel = true;
@@ -170,7 +170,7 @@ pub fn draw_info(_app: &mut App, ctx: &egui::Context, d: &mut InfoDialog, rect: 
     let open_archive = false;
     let _ = &open_archive;
     let title = format!("信息 — {}", d.title_text);
-    crate::dialogs::ui_at(ctx, egui::Id::unique(("infodlg", rect.left() as i32)), rect, |ui| {
+    crate::dialogs::ui_at(ctx, egui::Id::unique(("infodlg", rect.left() as i32, crate::dialogs::dlg_gen(ctx))), rect, |ui| {
         let (body, x) = crate::dialogs::frame(ui, rect, &title);
         if x {
             close = true;
@@ -221,7 +221,7 @@ pub fn draw_about(app: &mut App, ctx: &egui::Context, rect: Rect) -> bool {
     let seven = app.seven_note.clone();
     let font_path = app.caption_font.clone();
 
-    crate::dialogs::ui_at(ctx, egui::Id::unique(("aboutdlg", rect.left() as i32)), rect, |ui| {
+    crate::dialogs::ui_at(ctx, egui::Id::unique(("aboutdlg", rect.left() as i32, crate::dialogs::dlg_gen(ctx))), rect, |ui| {
         let (body, x) = crate::dialogs::frame(ui, rect, "关于 Lnzip");
         if x {
             close = true;
@@ -331,7 +331,7 @@ pub fn draw_overwrite(
     let mut choice: Option<u8> = None; // 0=替换 1=自动重命名 2=跳过
     let items = d.items.clone();
 
-    crate::dialogs::ui_at(ctx, egui::Id::unique(("ovwdlg", rect.left() as i32)), rect, |ui| {
+    crate::dialogs::ui_at(ctx, egui::Id::unique(("ovwdlg", rect.left() as i32, crate::dialogs::dlg_gen(ctx))), rect, |ui| {
         let (body, x) = crate::dialogs::frame(ui, rect, "覆盖确认");
         if x {
             close = true;
@@ -438,7 +438,7 @@ impl EstimateDialog {
 pub fn draw_estimate(app: &mut App, ctx: &egui::Context, d: &mut EstimateDialog, rect: Rect) -> bool {
     let mut close = false;
     let mut start_add = false;
-    crate::dialogs::ui_at(ctx, egui::Id::unique(("estdlg", rect.left() as i32)), rect, |ui| {
+    crate::dialogs::ui_at(ctx, egui::Id::unique(("estdlg", rect.left() as i32, crate::dialogs::dlg_gen(ctx))), rect, |ui| {
         let (body, x) = crate::dialogs::frame(ui, rect, "估计压缩");
         if x {
             close = true;
@@ -555,7 +555,7 @@ pub fn draw_options(app: &mut App, ctx: &egui::Context, d: &mut OptionsDialog, r
     let mut do_apply = false;
     let seven = d.seven_note.clone();
 
-    crate::dialogs::ui_at(ctx, egui::Id::unique(("optsdlg", rect.left() as i32)), rect, |ui| {
+    crate::dialogs::ui_at(ctx, egui::Id::unique(("optsdlg", rect.left() as i32, crate::dialogs::dlg_gen(ctx))), rect, |ui| {
         let (body, x) = crate::dialogs::frame(ui, rect, "设置");
         if x {
             close = true;
@@ -678,7 +678,7 @@ pub fn draw_find(app: &mut App, ctx: &egui::Context, d: &mut FindDialog, rect: R
     let mut close = false;
     let mut do_find = false;
     let mut do_clear = false;
-    crate::dialogs::ui_at(ctx, egui::Id::unique(("finddlg", rect.left() as i32)), rect, |ui| {
+    crate::dialogs::ui_at(ctx, egui::Id::unique(("finddlg", rect.left() as i32, crate::dialogs::dlg_gen(ctx))), rect, |ui| {
         let (body, x) = crate::dialogs::frame(ui, rect, "查找");
         if x {
             close = true;
