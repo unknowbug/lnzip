@@ -618,7 +618,11 @@ impl App {
         let full = self.window_rect;
         let n = self.dialogs.len();
         // 底部遮罩，让被覆盖的主窗口变暗（WinRAR 模态对话框不暗化，此处保持一致：不暗化）
-        let mut close_top = false;
+        // 关闭时**要按索引弹**，不能 pop 最后一个：对话框在自己的 draw 里可能
+        // 又 push 一个对话框（例如解压框点确定 → 推「覆盖确认」），此时栈深已变，
+        // pop() 会弹掉刚推入的那个，原对话框留在栈里 —— 用户看到的就是
+        // 「点确定毫无反应」（实测于 RAR 解压到冲突目录）。
+        let mut close_idx: Option<usize> = None;
         for i in 0..n {
             let is_top = i + 1 == n;
             let mut dlg = std::mem::replace(&mut self.dialogs[i], Dialog::None);
@@ -658,12 +662,14 @@ impl App {
             let compact = self.compact;
             let closed = crate::dialogs::draw(self, ctx, &mut dlg, rect, is_top, compact);
             self.dialogs[i] = dlg;
-            if closed && is_top {
-                close_top = true;
+            if closed {
+                close_idx = Some(i);
             }
         }
-        if close_top {
-            self.dialogs.pop();
+        if let Some(i) = close_idx {
+            if i < self.dialogs.len() {
+                self.dialogs.remove(i);
+            }
         }
     }
 

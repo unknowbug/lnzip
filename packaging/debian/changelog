@@ -1,3 +1,13 @@
+lnzip (1.4.2-1) UNRELEASED; urgency=medium
+
+  * 修「点确定没反应」：`draw_dialogs` 关闭对话框时弹的是栈顶，而对话框在处理
+    过程中会再 push 一个（例：解压框点确定 → 推「覆盖确认」），于是被弹掉的是
+    新推入的那个，原对话框留在栈里。改为按**索引**移除。
+    实测：解压到有同名文件的目录 → 确定 → 覆盖确认正常出现 →
+    替换（a.txt 变新内容）/自动重命名（生成 a_1.txt，原文件不动）均正确。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Tue, 09 Dec 2026 14:10:00 +0800
+
 lnzip (1.4.1-1) UNRELEASED; urgency=medium
 
   * 代码质量整改（本机已装，未发版）：
