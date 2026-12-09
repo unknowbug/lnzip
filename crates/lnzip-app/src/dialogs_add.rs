@@ -44,12 +44,11 @@ pub struct AddDialog {
     pub exclude: String,
     pub sources: Vec<PathBuf>,
     pub base_dir: PathBuf,
-    pub wizard: bool,
     pub error: Option<String>,
 }
 
 impl AddDialog {
-    pub fn build(app: &App, wizard: bool) -> Self {
+    pub fn build(app: &App, _wizard: bool) -> Self {
         let base_dir = app.cwd.clone();
         let sources: Vec<PathBuf> = if app.archive.is_none() {
             let sel: Vec<PathBuf> = app
@@ -94,7 +93,6 @@ impl AddDialog {
             exclude: String::new(),
             sources,
             base_dir,
-            wizard,
             error: None,
         }
     }
@@ -126,9 +124,6 @@ impl AddDialog {
 pub const DICT_7Z: [&str; 5] = ["64k", "1m", "16m", "64m", "256m"];
 
 impl crate::state::Settings {
-    pub fn default_level_to_index(&self) -> usize {
-        AddOptions::level_to_index([0u32, 1, 3, 5, 7, 9][self.default_level.min(5)])
-    }
 }
 
 pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut AddDialog, rect: Rect) -> bool {

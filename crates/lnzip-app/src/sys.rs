@@ -84,44 +84,6 @@ pub fn default_start_dir() -> PathBuf {
 }
 
 
-/// 主显示器几何（x, y, w, h，物理像素）。用于首次启动把窗口放到主显示器正中，
-/// 而不是甩到 X 的原点（多屏时原点往往不是主屏）。
-pub fn primary_monitor_rect() -> Option<(f32, f32, f32, f32)> {
-    use std::sync::Mutex;
-    use std::sync::OnceLock;
-    use x11rb::connection::Connection;
-    use x11rb::protocol::randr::ConnectionExt as _;
-
-    type Conn = (x11rb::rust_connection::RustConnection, usize);
-    static CONN: OnceLock<Mutex<Option<Conn>>> = OnceLock::new();
-    let cell = CONN.get_or_init(|| {
-        Mutex::new(x11rb::connect(None).ok().map(|(c, s)| (c, s)))
-    });
-    let guard = cell.lock().ok()?;
-    let (conn, screen) = guard.as_ref()?;
-    let root = conn.setup().roots.get(*screen)?.root;
-    // RandR 1.5：直接能拿到 primary 标记
-    if let Ok(cookie) = conn.randr_get_monitors(root, false) {
-        if let Ok(rep) = cookie.reply() {
-            let pick = rep
-                .monitors
-                .iter()
-                .find(|m| m.primary)
-                .or_else(|| rep.monitors.first());
-            if let Some(m) = pick {
-                return Some((
-                    m.x as f32,
-                    m.y as f32,
-                    m.width as f32,
-                    m.height as f32,
-                ));
-            }
-        }
-    }
-    // 退回屏幕尺寸（至少不会跑到负坐标）
-    let info = conn.setup().roots.get(*screen)?;
-    Some((0.0, 0.0, info.width_in_pixels as f32, info.height_in_pixels as f32))
-}
 
 /// 所有显示器几何（x, y, w, h，物理像素），按 RandR 顺序。
 pub fn monitor_rects() -> Vec<(f32, f32, f32, f32)> {
@@ -132,7 +94,7 @@ pub fn monitor_rects() -> Vec<(f32, f32, f32, f32)> {
 
     type Conn = (x11rb::rust_connection::RustConnection, usize);
     static CONN: OnceLock<Mutex<Option<Conn>>> = OnceLock::new();
-    let cell = CONN.get_or_init(|| Mutex::new(x11rb::connect(None).ok().map(|(c, s)| (c, s))));
+    let cell = CONN.get_or_init(|| Mutex::new(x11rb::connect(None).ok()));
     let Ok(guard) = cell.lock() else { return Vec::new() };
     let Some((conn, screen)) = guard.as_ref() else { return Vec::new() };
     let Ok(root) = conn.setup().roots.get(*screen).map(|r| r.root).ok_or(()) else {
@@ -148,22 +110,6 @@ pub fn monitor_rects() -> Vec<(f32, f32, f32, f32)> {
     }
 }
 
-/// 指针当前所在显示器的几何；找不到就退回主显示器。
-pub fn monitor_under_pointer() -> Option<(f32, f32, f32, f32)> {
-    let ptr = pointer_global();
-    let mons = monitor_rects();
-    if let Some((px, py)) = ptr {
-        if let Some(m) = mons.iter().find(|(x, y, w, h)| {
-            px >= *x && px < *x + *w && py >= *y && py < *y + *h
-        }) {
-            return Some(*m);
-        }
-    }
-    mons.iter()
-        .find(|_| true)
-        .copied()
-        .or_else(primary_monitor_rect)
-}
 
 /// 屏幕绝对指针位置（物理像素）。
 ///
@@ -181,8 +127,7 @@ pub fn pointer_global() -> Option<(f32, f32)> {
 
     let cell = CONN.get_or_init(|| {
         let c = x11rb::connect(None)
-            .ok()
-            .map(|(conn, screen)| (conn, screen));
+            .ok();
         Mutex::new(c)
     });
     let guard = cell.lock().ok()?;
@@ -280,7 +225,7 @@ fn tz_offset() -> i64 {
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719468;
     let era = if z >= 0 { z } else { z - 146096 } / 146097;
-    let doe = (z - era * 146097) as i64;
+    let doe = z - era * 146097;
     let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
     let y = yoe + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
@@ -594,6 +539,7 @@ impl Settings {
 }
 
 #[cfg(test)]
+#[allow(clippy::field_reassign_with_default)]
 mod tests {
     use super::*;
 
@@ -614,6 +560,7 @@ mod tests {
     }
 }
 #[cfg(test)]
+#[allow(clippy::field_reassign_with_default)]
 mod config_tests {
     use super::*;
 

@@ -1,8 +1,8 @@
 //! 密码族对话框：输入密码 / 设置密码 / 密码管理器 / 添加-编辑密码。
 //!
 //! 与 WinRAR 的对应：
-//! * 输入密码   —— 打开或测试加密档案失败时弹出，带「显示密码」「将密码保存到密码管理器」，
-//!                 错误时在框内显示「指定的密码不正确」。
+//! * 输入密码 —— 打开或测试加密档案失败时弹出，带「显示密码」「将密码保存到密码管理器」，
+//!   错误时在框内显示「指定的密码不正确」。
 //! * 设置密码   —— Ctrl+P/文件菜单，设置本次会话的默认口令（两次输入校验）。
 //! * 密码管理器 —— 描述 / 密码 / 用于 三列列表 + 添加 / 编辑 / 删除 / 上移 / 下移。
 //! * 添加-编辑密码 —— 描述 / 密码 / 用于（掩码，分号分隔）。
@@ -209,7 +209,7 @@ pub fn draw_enter(app: &mut App, ctx: &egui::Context, d: &mut EnterPassword, rec
         let items: Vec<(w::MenuItem, Option<PwPick>)> = {
             let mut v: Vec<(w::MenuItem, Option<PwPick>)> = Vec::new();
             let show_now = d.show;
-            let mut push_pw = |pw: &str, v: &mut Vec<(w::MenuItem, Option<PwPick>)>, pick: PwPick| {
+            let push_pw = |pw: &str, v: &mut Vec<(w::MenuItem, Option<PwPick>)>, pick: PwPick| {
                 let text = if show_now {
                     pw.to_string()
                 } else {
@@ -522,7 +522,7 @@ pub fn draw_manager(app: &mut App, ctx: &egui::Context, d: &mut ManagerDialog, r
             }
         }
         let first = ((d.scroll / row_h).floor() as usize).min(n.saturating_sub(visible));
-        for i in first..n.min(first + visible + 1) {
+        for (i, _e) in app.pw.entries.iter().enumerate().take(n.min(first + visible + 1)).skip(first) {
             let y = rowsarea.top() + (i - first) as f32 * row_h - (d.scroll - first as f32 * row_h);
             let r = Rect::from_min_size(pos2(rowsarea.left(), y), vec2(rowsarea.width(), row_h));
             if !rowsarea.contains(r.center()) {

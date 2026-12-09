@@ -157,7 +157,7 @@ fn list_details(ui: &mut Ui, area: Rect, rows: &[ListRow], st: &mut ListState, o
             1 | 2 => cr.right() - 6.0 - tw,
             _ => cr.left() + 4.0,
         };
-        let a2 = if i == 1 || i == 2 { Align2::LEFT_CENTER } else { Align2::LEFT_CENTER };
+        let a2 = Align2::LEFT_CENTER;
         hp.text(pos2(tx, cr.center().y), a2, *title, font(), TEXT);
         if lit {
             let ax = if i == 1 || i == 2 { cr.left() + 3.0 } else { cr.left() + 6.0 + tw };
@@ -204,7 +204,7 @@ fn list_details(ui: &mut Ui, area: Rect, rows: &[ListRow], st: &mut ListState, o
     let _ = total;
 
     // ---- 主体 ----
-    sunken(&ui.painter(), body, LIST_BG);
+    sunken(ui.painter(), body, LIST_BG);
     let view_w = body.width() - sb_w - 2.0;
     let view_h = body.height() - 2.0;
     let content_h = rows.len() as f32 * ROW_H;
@@ -305,6 +305,7 @@ fn list_details(ui: &mut Ui, area: Rect, rows: &[ListRow], st: &mut ListState, o
     }
 }
 
+#[allow(clippy::too_many_arguments)] // 明细行需要一堆列宽/状态，拆结构体反而更绕
 fn draw_detail_row(
     ui: &Ui,
     p: &egui::Painter,
@@ -426,7 +427,7 @@ fn dotted_rect(p: &egui::Painter, r: Rect, color: Color32) {
 fn list_simple(ui: &mut Ui, area: Rect, rows: &[ListRow], st: &mut ListState, out: &mut ListOut) {
     let body = area;
     let sb_w = SCROLLBAR_W;
-    sunken(&ui.painter(), body, LIST_BG);
+    sunken(ui.painter(), body, LIST_BG);
     let view_w = body.width() - sb_w - 2.0;
     let view_h = body.height() - 2.0;
     let content_h = rows.len() as f32 * ROW_H;
@@ -436,8 +437,7 @@ fn list_simple(ui: &mut Ui, area: Rect, rows: &[ListRow], st: &mut ListState, ou
     let p = ui.painter().with_clip_rect(clip);
     let first = ((st.scroll / ROW_H).floor() as usize).saturating_sub(1);
     let last = (((st.scroll + view_h) / ROW_H).ceil() as usize + 1).min(rows.len());
-    for i in first..last {
-        let row = &rows[i];
+    for (i, row) in rows.iter().enumerate().take(last).skip(first) {
         let r = row_rect(clip, i, st.scroll);
         if r.bottom() < clip.top() || r.top() > clip.bottom() {
             continue;
@@ -527,7 +527,7 @@ const TILE_H: f32 = 62.0;
 fn list_icons(ui: &mut Ui, area: Rect, rows: &[ListRow], st: &mut ListState, out: &mut ListOut) {
     let body = area;
     let sb_w = SCROLLBAR_W;
-    sunken(&ui.painter(), body, LIST_BG);
+    sunken(ui.painter(), body, LIST_BG);
     let view_w = body.width() - sb_w - 2.0;
     let view_h = body.height() - 2.0;
     let cols = ((view_w / TILE_W).floor() as usize).max(1);
@@ -745,3 +745,74 @@ pub fn draw_empty_hint(_p: &egui::Painter, _r: Rect) {}
 
 /// 供占位：避免未使用告警
 pub fn touch(_: Id, _: FontId, _: &egui::Painter) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{pos2, vec2, Rect};
+
+    fn area() -> Rect {
+        Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 500.0))
+    }
+
+    #[test]
+    fn col_x_is_prefix_sum() {
+        let cols = [10.0f32, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0];
+        assert_eq!(col_x(&cols, 0), 0.0);
+        assert_eq!(col_x(&cols, 1), 10.0);
+        assert_eq!(col_x(&cols, 3), 60.0);
+        assert_eq!(col_x(&cols, 7), 280.0);
+    }
+
+    #[test]
+    fn row_rect_tracks_scroll() {
+        let a = area();
+        let r0 = row_rect(a, 0, 0.0);
+        assert_eq!(r0.top(), a.top());
+        assert_eq!(r0.height(), ROW_H);
+        // 滚动 3 行后，第 3 行的 top 应回到列表顶部
+        let r3 = row_rect(a, 3, 3.0 * ROW_H);
+        assert!((r3.top() - a.top()).abs() < 0.01);
+        // 滚动为零时第 4 行在下三行之后
+        let r4 = row_rect(a, 4, 0.0);
+        assert!((r4.top() - (a.top() + 4.0 * ROW_H)).abs() < 0.01);
+    }
+
+    #[test]
+    fn hit_row_respects_header_and_scroll() {
+        let a = area();
+        // 表头区域内不命中
+        assert_eq!(hit_row(a, 0.0, pos2(10.0, a.top() + HEADER_H * 0.5)), None);
+        // 表头下方第一行
+        assert_eq!(hit_row(a, 0.0, pos2(10.0, a.top() + HEADER_H + 1.0)), Some(0));
+        // 第 3 行
+        assert_eq!(
+            hit_row(a, 0.0, pos2(10.0, a.top() + HEADER_H + 2.5 * ROW_H)),
+            Some(2)
+        );
+        // 滚动一行后，同一屏幕位置应指向下一行
+        assert_eq!(
+            hit_row(a, ROW_H, pos2(10.0, a.top() + HEADER_H + 1.0)),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn header_rect_spans_full_width() {
+        let a = area();
+        let h = header_rect(a);
+        assert_eq!(h.width(), a.width());
+        assert_eq!(h.height(), HEADER_H);
+        assert_eq!(h.top(), a.top());
+    }
+
+    #[test]
+    fn selected_indices_is_sorted_by_set_order() {
+        use std::collections::BTreeSet;
+        let st = ListState {
+            sel: BTreeSet::from([5usize, 1, 3]),
+            ..Default::default()
+        };
+        assert_eq!(selected_indices(&st), vec![1, 3, 5]);
+    }
+}

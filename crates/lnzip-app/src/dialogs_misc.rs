@@ -176,7 +176,7 @@ pub fn draw_info(_app: &mut App, ctx: &egui::Context, d: &mut InfoDialog, rect: 
             close = true;
         }
         let list = Rect::from_min_max(body.min, pos2(body.right(), body.bottom() - 34.0));
-        w::sunken(&ui.painter(), list, LIST_BG);
+        w::sunken(ui.painter(), list, LIST_BG);
         let p = ui.painter().with_clip_rect(list.shrink(2.0));
         let lh = 17.0;
         let mut y = list.top() + 4.0 - d.scroll;
@@ -319,10 +319,6 @@ pub fn draw_about(app: &mut App, ctx: &egui::Context, rect: Rect) -> bool {
     close
 }
 
-fn font_font() -> egui::FontId {
-    font()
-}
-
 /// 覆盖确认：只有真正解不了的冲突（文件↔目录）或文件同名才问，
 /// 目录同名直接合并不打扰用户。
 pub fn draw_overwrite(
@@ -411,14 +407,13 @@ pub fn draw_overwrite(
             1 => lnzip_core::seven::Overwrite::Rename,
             _ => lnzip_core::seven::Overwrite::Skip,
         };
-        let tool = crate::state::App::pick_tool_pub(&d.archive);
         app.spawn_extract_with(
             d.archive.clone(),
             d.dest.clone(),
             d.names.clone(),
             opts,
             d.open_after,
-            tool,
+            crate::state::App::pick_backend(&d.archive),
         );
         return true;
     }
@@ -432,12 +427,11 @@ pub fn draw_overwrite(
 pub struct EstimateDialog {
     pub total: u64,
     pub rows: Vec<crate::state::EstimateRow>,
-    pub scroll: f32,
 }
 
 impl EstimateDialog {
     pub fn new(total: u64, rows: Vec<crate::state::EstimateRow>) -> Self {
-        Self { total, rows, scroll: 0.0 }
+        Self { total, rows }
     }
 }
 
@@ -464,7 +458,7 @@ pub fn draw_estimate(app: &mut App, ctx: &egui::Context, d: &mut EstimateDialog,
 
         // 表头
         let head = Rect::from_min_size(pos2(body.left(), body.top() + 20.0), vec2(body.width(), HEADER_H));
-        w::raised(&ui.painter(), head, FACE);
+        w::raised(ui.painter(), head, FACE);
         let cols = [110.0f32, 120.0, 100.0];
         let x1 = head.left() + cols[0];
         let x2 = x1 + cols[1];
@@ -480,7 +474,7 @@ pub fn draw_estimate(app: &mut App, ctx: &egui::Context, d: &mut EstimateDialog,
 
         // 行
         let list = Rect::from_min_max(pos2(body.left(), head.bottom()), pos2(body.right(), body.bottom() - 40.0));
-        w::sunken(&ui.painter(), list, LIST_BG);
+        w::sunken(ui.painter(), list, LIST_BG);
         let lp = ui.painter().with_clip_rect(list.shrink(1.0));
         let mut y = list.top() + 1.0;
         for r in &d.rows {
@@ -604,7 +598,7 @@ pub fn draw_options(app: &mut App, ctx: &egui::Context, d: &mut OptionsDialog, r
             }
             1 => {
                 let ck1 = Rect::from_min_size(pos2(content.left() + 4.0, content.top() + 6.0), vec2(content.width(), 16.0));
-                if w::checkbox(ui, ck1, "默认使用固实压缩", true, false).clicked() {}
+                w::checkbox(ui, ck1, "默认使用固实压缩", true, false).clicked();
                 ui.painter().with_clip_rect(content).text(
                     pos2(content.left() + 4.0, ck1.bottom() + 18.0),
                     Align2::LEFT_CENTER,

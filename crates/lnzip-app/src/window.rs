@@ -23,13 +23,6 @@ pub enum Kind {
 }
 
 impl Kind {
-    fn pos_key(self) -> (&'static str, &'static str) {
-        match self {
-            Kind::Main => ("pos", "pos_set"),
-            Kind::Compact => ("pos_compact", "pos_compact_set"),
-            Kind::Progress => ("", ""),
-        }
-    }
     fn default_size(self) -> (f32, f32) {
         match self {
             Kind::Main => (900.0, 560.0),
@@ -178,7 +171,7 @@ pub fn handle_title(ctx: &Context, full: Rect, kind: Kind, maximized: bool) -> T
         .order(egui::Order::Foreground)
         .fade_in(false)
         .fixed_pos(rect.min)
-        .show(ctx, |ui| ui.interact(rect, ui.id().with("hit"), egui::Sense::click_and_drag()))
+        .show(ctx, |ui| ui.interact(rect, ui.scope_id().with("hit"), egui::Sense::click_and_drag()))
         .inner;
     if resp.double_clicked() && !maximized {
         action = TitleAction::ToggleMax;

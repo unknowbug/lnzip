@@ -218,6 +218,8 @@ impl ArchiveView {
 #[derive(Clone, Debug)]
 pub struct EstimateRow {
     pub label: String,
+    /// 压缩档位（0=仅储存 … 5=最好），估计时用于分组显示
+    #[allow(dead_code)]
     pub level: u32,
     pub packed: u64,
     pub ratio: f32,
@@ -311,8 +313,6 @@ pub struct Task {
     pub target: String,
     pub pct: u32,
     pub item: String,
-    /// 是否已经因为「文件/目录同名冲突」用 -aou 重解过一次
-    pub renamed_retry: bool,
     /// 最近处理过的条目（黑区里滚动显示，最多保留 200 条）
     pub recent: Vec<String>,
     pub log: Vec<String>,
@@ -531,8 +531,6 @@ pub struct App {
     pub path_popup_open: bool,
     /// 右键菜单（屏幕位置, 行号）
     pub ctx_menu: Option<(egui::Pos2, usize)>,
-    /// 命令行 `--extract <档案>` 指定、待弹出解压对话框的档案
-    pub pending_extract_for: Option<PathBuf>,
     /// 待写入剪贴板的文本（在 update 末尾 flush）
     pub clipboard: Option<String>,
     /// ZIP 拼接失败后，修复完要接着做的事
@@ -562,11 +560,13 @@ impl App {
         let cfg = crate::sys::config_path();
         let settings = Settings::load(&cfg);
         let pw = PasswordStore::load(&cfg);
-        let mut list = ListState::default();
-        list.view = settings.view;
-        list.cols = settings.cols;
-        list.sort_key = SortKey::Name;
-        list.sort_asc = true;
+        let list = ListState {
+            view: settings.view,
+            cols: settings.cols,
+            sort_key: SortKey::Name,
+            sort_asc: true,
+            ..Default::default()
+        };
         let caption_font = theme::install_fonts(&cc.egui_ctx).unwrap_or_else(|| "系统默认".to_string());
         let seven_note = match &seven {
             Some(s) => format!("{} — {}", s.exe.display(), s.version),
@@ -593,7 +593,6 @@ impl App {
             window_rect: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 560.0)),
             path_popup_open: false,
             ctx_menu: None,
-            pending_extract_for: None,
             clipboard: None,
             pending_zip_action: None,
             zipfix_note: None,
@@ -613,7 +612,6 @@ impl App {
     }
 
     /// 顶层对话框
-
     pub fn has_modal(&self) -> bool {
         !self.dialogs.is_empty()
     }

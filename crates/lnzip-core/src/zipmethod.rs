@@ -301,7 +301,6 @@ fn which(cmd: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write as _;
 
     /// 造一个只含中央目录的单条目 zip（内容随意，只为测解析与方法分类）
     fn fake_zip(method: u16, name: &str) -> Vec<u8> {
@@ -460,7 +459,7 @@ mod tests {
         // JPG 前缀 + ZIP（中央目录偏移相对负载）—— 伪装包的典型形态
         let mut jpg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10];
         jpg.extend_from_slice(b"JFIF\0");
-        jpg.extend(std::iter::repeat(b'X').take(3000));
+        jpg.extend(std::iter::repeat_n(b'X', 3000));
         let mut z = fake_zip(200, "A269.jpg");
         let payload_len = z.len() - 22; // 去掉 EOCD 后的长度不太好算，直接整体前缀化：
         let _ = payload_len;

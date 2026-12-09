@@ -145,7 +145,7 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut ExtractDialog, rect: Rec
         }
         // 常用目录树
         let tree = Rect::from_min_size(pos2(gb1.left() + 10.0, e0.bottom() + 6.0), vec2(gb1.width() - 20.0, gb1.height() - 46.0));
-        w::sunken(&ui.painter(), tree, LIST_BG);
+        w::sunken(ui.painter(), tree, LIST_BG);
         let mut y = tree.top() + 2.0;
         for (i, (label, path)) in d.tree.clone().iter().enumerate() {
             if y + ROW_H > tree.bottom() {

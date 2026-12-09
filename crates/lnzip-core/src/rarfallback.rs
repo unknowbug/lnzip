@@ -6,7 +6,7 @@
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 
@@ -69,15 +69,32 @@ pub fn classify_failure(log: &str) -> (FailureKind, Vec<String>) {
         if low.contains("is a directory") || low.contains("already exists") || low.contains("directory not empty") {
             conflict = true;
         }
-        // 取行尾的路径/名字（unrar 形如 "Cannot create <path> : ..."）
-        if let Some(idx) = l.rfind(": ") {
-            let tail = &l[idx + 2..];
-            if !tail.is_empty() {
-                names.push(tail.to_string());
+        // 取路径/名字：unrar 形如 "Cannot create <path> : <原因>"，
+        // 7z 形如 "ERROR: Cannot create folder : errno=17 : File exists : <path>"。
+        // 优先取已知前缀后的路径，否则退回最后一个 ": " 之后。
+        let mut got = None;
+        for prefix in ["Cannot create ", "Cannot open ", "Cannot delete ", "ERROR: Cannot create "] {
+            if let Some(rest) = l.strip_prefix(prefix) {
+                let path = rest.split(" : ").next().unwrap_or(rest).trim();
+                if !path.is_empty() {
+                    got = Some(path.to_string());
+                }
+                break;
             }
         }
+        if got.is_none() {
+            if let Some(idx) = l.rfind(" : ") {
+                let tail = l[idx + 3..].trim();
+                if !tail.is_empty() {
+                    got = Some(tail.to_string());
+                }
+            }
+        }
+        if let Some(g) = got {
+            names.push(g);
+        }
         // 只要这行里出现非 ASCII 字符（日文/乱码名），就算编码问题线索
-        if l.contains("No files to extract") || l.chars().any(|c| !c.is_ascii()) {
+        if l.contains("No files to extract") || !l.is_ascii() {
             encoding = true;
         }
         if low.contains("invalid") && low.contains("name") {
@@ -267,11 +284,10 @@ pub fn extract(
             let mut last = u32::MAX;
             while running2.load(Ordering::SeqCst) {
                 let done = dir_size(&dest_mon);
-                let p = if total_hint == 0 {
-                    0
-                } else {
-                    ((done.min(total_hint) * 100) / total_hint).min(99) as u32
-                };
+                let p = (done.min(total_hint) * 100)
+                    .checked_div(total_hint)
+                    .map(|v| v.min(99) as u32)
+                    .unwrap_or(0);
                 if p != last {
                     pct_cell2.store(p, Ordering::SeqCst);
                     last = p;

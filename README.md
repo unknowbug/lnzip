@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.75%2B-orange.svg)](Cargo.toml)
-[![Tests](https://img.shields.io/badge/tests-26%20passing-brightgreen.svg)](crates)
+[![Tests](https://img.shields.io/badge/tests-68%20passing-brightgreen.svg)](crates)
 
 **WinRAR 界面 1:1 复刻的归档管理器**：Rust + 自绘 Win32 classic 控件，压缩内核完全委托系统 `7z`
 （`/usr/bin/7z`）子进程。程序本体不含任何压缩算法实现。
@@ -45,7 +45,7 @@ hicolor 图标（16→256 + svg）、`man lnzip`、`/usr/share/doc/lnzip/`。
 
 ```bash
 cargo build --release          # 产物 target/release/lnzip
-cargo test                     # 26 条单测
+cargo test                     # 68 条单测
 ./target/release/lnzip [路径或档案]
 bash scripts/build-deb.sh      # 打 deb → dist/
 ```

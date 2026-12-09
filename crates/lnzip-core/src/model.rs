@@ -57,7 +57,7 @@ pub fn format_bytes_grouped(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::with_capacity(s.len() + s.len() / 3);
     for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(ch);
@@ -120,7 +120,7 @@ pub fn unix_mode_of(attributes: &str) -> String {
 }
 
 /// 「类型」列文案。无桌面 shell 的类型库，按扩展名给出与 WinRAR 同构的措辞。
-pub fn kind_label(name: &str, is_dir: bool, in_archive: bool) -> String {
+pub fn kind_label(name: &str, is_dir: bool, _in_archive: bool) -> String {
     if is_dir {
         return "文件夹".to_string();
     }
@@ -130,7 +130,7 @@ pub fn kind_label(name: &str, is_dir: bool, in_archive: bool) -> String {
         "7z" | "zip" | "rar" | "tar" | "gz" | "tgz" | "bz2" | "tbz" | "xz" | "txz" | "zst" | "cab" | "iso" | "lzh" | "arj"
     );
     if ext.is_empty() {
-        return if in_archive { "文件".into() } else { "文件".into() };
+        return "文件".into();
     }
     if archive_ext {
         format!("{} 压缩文件", ext.to_ascii_uppercase())

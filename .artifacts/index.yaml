@@ -53,3 +53,48 @@ artifacts:
       限定：仅覆盖 7z 26.02 + 本机 p7zip 布局；zip 的 `-up` 更新方式未测。
     created: 2026-12-08
     updated: 2026-12-08 (r1 审查后：原表述「规避逻辑已写死」被复测推翻，已降级为矩阵+单测口径)
+  - id: failure-decision-table
+    module: app-actions
+    path: crates/lnzip-app/src/failure.rs
+    kind: design
+    status: candidate
+    producer: lead
+    evidence: >-
+      任务结束后的动作决策抽成纯函数 decide(log, ctx) → Action，替代 finish_task 里
+      28 分支的 else-if 链；11 条表驱动单测覆盖 口令/换后端/重试上限/条目齐全/
+      编码/同名冲突/ZIP 修复/未知 八类输入。
+    created: 2026-12-09
+
+  - id: window-module
+    module: app-window
+    path: crates/lnzip-app/src/window.rs
+    kind: design
+    status: candidate
+    producer: lead
+    evidence: >-
+      窗口定位（指针所在显示器优先）、标题栏拖动（读原始指针状态，不受遮挡层影响）、
+      位置持久化集中到一处；2 条几何单测。
+    created: 2026-12-09
+
+  - id: collide-overwrite-policy
+    module: core-collide
+    path: crates/lnzip-core/src/collide.rs
+    kind: design
+    status: candidate
+    producer: lead
+    evidence: >-
+      解压前同名冲突分析：目录同名合并、文件同名与文件↔目录冲突才询问；
+      4 条单测。「询问覆盖」据此真正生效。
+    created: 2026-12-09
+
+  - id: unrar-locale-utf8
+    module: core-rarfallback
+    path: crates/lnzip-core/src/rarfallback.rs
+    kind: probe
+    status: candidate
+    producer: lead
+    evidence: >-
+      实测：LC_ALL=C 下 unrar 认不出非 ASCII 文件名，某 20,807 条目 RAR 漏解 15 个
+      日文名文件并误报 Is a directory；改 C.UTF-8 后 20,807/20,807 全解出，单次约 12 秒。
+    created: 2026-12-09
+

@@ -439,9 +439,10 @@ pub fn add_args(archive: &Path, sources: &[PathBuf], opts: &AddOptions) -> (Vec<
 /// 更新方式：只保留 7z 上语义可验证的两档。
 ///
 /// 实测结论（受控实验，见 `knowledge/discovered/7z-cli.md`）：
-/// * WinRAR 的「刷新现有文件」「同步档案内容」无法用 7z 的 `-u…` 忠实实现——
+/// * WinRAR 的「刷新现有文件」「同步档案内容」无法用 7z 的 `-u…` 忠实实现：
 ///   目录作实参时 `-uq0` 之类状态位挡不住新增文件入档；
 /// * 「添加并更新」必须用 `y2`（更新已改条目），`y1` 只会保留旧条目、文件内容不变。
+///
 /// 因此只暴露两档真正成立的值。
 pub const UPDATE_SWITCHES: [&str; 2] = ["", "-up1q1r2x1y2z1"];
 
@@ -762,6 +763,7 @@ pub fn parse_percent(t: &str) -> Option<u32> {
 }
 
 #[cfg(test)]
+#[allow(clippy::field_reassign_with_default)] // 测试里逐个字段设值更直观
 mod tests {
     use super::*;
 

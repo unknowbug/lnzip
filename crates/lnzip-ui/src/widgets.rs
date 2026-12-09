@@ -81,7 +81,7 @@ pub fn ellipsize(ui: &Ui, text: &str, font: FontId, max_w: f32) -> String {
     let mut lo = 0usize;
     let mut hi = chars.len();
     while lo < hi {
-        let mid = (lo + hi + 1) / 2;
+        let mid = (lo + hi).div_ceil(2);
         let s: String = chars[..mid].iter().collect();
         if text_width(ui, &format!("{s}…"), font.clone()) <= max_w {
             lo = mid;
@@ -306,7 +306,7 @@ pub fn combo_box(
                     if hot == Some(i) {
                         p.rect_filled(row, CR, HOT_BG);
                     }
-                    let color = if i == current { TEXT } else { TEXT };
+                    let color = TEXT;
                     p.text(
                         pos2(row.left() + 4.0, row.center().y),
                         Align2::LEFT_CENTER,
@@ -319,19 +319,16 @@ pub fn combo_box(
                     }
                 }
             });
-        if let Some(i) = picked {
-            open = false;
+        if picked.is_some() {
             ui.data_mut(|d| d.insert_temp(id, false));
         } else if !just_opened {
             // 点面板外关闭
             if let Some(c) = any_click(ui.ctx()) {
                 if !panel.expand(2.0).contains(c) {
-                    open = false;
                     ui.data_mut(|d| d.insert_temp(id, false));
                 }
             }
             if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                open = false;
                 ui.data_mut(|d| d.insert_temp(id, false));
             }
         }
@@ -875,7 +872,7 @@ pub fn caption_with_pointer(
     icon: Option<&egui::TextureHandle>,
     dlg: bool,
     maximized: bool,
-    ptr_global: &dyn Fn() -> Option<(f32, f32)>,
+    _ptr_global: &dyn Fn() -> Option<(f32, f32)>,
 ) -> CaptionHit {
     let p = ui.painter().with_clip_rect(rect);
     p.rect_filled(rect, CR, CAPTION_BG);
@@ -1132,12 +1129,12 @@ pub fn caption_drag(
         return false;
     }
     let mut toggled = false;
-    egui::Area::new(egui::Id::new(("capdrag-overlay", id_salt)))
+    egui::Area::new(egui::Id::unique(("capdrag-overlay", id_salt)))
         .order(egui::Order::Foreground)
         .fade_in(false)
         .fixed_pos(rect.min)
         .show(ctx, |ui| {
-            let resp = ui.interact(rect, ui.id().with("drag"), Sense::click_and_drag());
+            let resp = ui.interact(rect, ui.scope_id().with("drag"), Sense::click_and_drag());
             if std::env::var_os("LNZIP_DEBUG").is_some()
                 && (resp.hovered() || resp.drag_started() || resp.dragged())
             {
@@ -1150,8 +1147,8 @@ pub fn caption_drag(
                 );
             }
             let ppp = ctx.pixels_per_point().max(0.1);
-            let vpos_id = ui.id().with("vpos");
-            let start_id = ui.id().with("start");
+            let vpos_id = ui.scope_id().with("vpos");
+            let start_id = ui.scope_id().with("start");
             if resp.drag_started() {
                 let outer = ctx.input(|i| i.viewport().outer_rect.map(|r| r.min));
                 let g = ptr_global()

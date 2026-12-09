@@ -262,7 +262,7 @@ fn find_zip64(f: &mut File, eocd_pos: u64) -> io::Result<Option<(u64, u64, u64)>
 }
 
 /// 流式扫描整份文件，找「自洽但不在末尾」的 EOCD（ZIP 在前、后面接垃圾的情形）
-fn scan_embedded_eocd(f: &mut File, size: u64) -> io::Result<Option<Eocd>> {
+fn scan_embedded_eocd(f: &mut File, _size: u64) -> io::Result<Option<Eocd>> {
     f.seek(SeekFrom::Start(0))?;
     let mut buf = vec![0u8; SCAN_CHUNK + 8];
     let mut base = 0u64;
@@ -591,7 +591,7 @@ mod tests {
         // 造一个 MKV 头 + 垃圾，模拟「视频里塞了 zip」
         let mut mkv = vec![0x1a, 0x45, 0xdf, 0xa3, 0x93, 0x42, 0x82, 0x88];
         mkv.extend_from_slice(b"matroska");
-        mkv.extend(std::iter::repeat(0u8).take(200));
+        mkv.extend(std::iter::repeat_n(0u8, 200));
         let mut prefixed = mkv.clone();
         prefixed.extend_from_slice(&payload);
         std::fs::write(&src, &prefixed).unwrap();
@@ -619,7 +619,7 @@ mod tests {
         let out = tmp("img.fixed.zip");
         let payload = make_zip(&[("x.txt", b"x")], b"", true);
         let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-        png.extend(std::iter::repeat(0xAB).take(300));
+        png.extend(std::iter::repeat_n(0xAB, 300));
         let mut prefixed = png.clone();
         prefixed.extend_from_slice(&payload);
         std::fs::write(&src, &prefixed).unwrap();
@@ -674,7 +674,7 @@ mod tests {
         let mut with_tail = payload.clone();
         // 后面接一段"视频"垃圾
         with_tail.extend_from_slice(&[0x1a, 0x45, 0xdf, 0xa3]);
-        with_tail.extend(std::iter::repeat(0x5A).take(5000));
+        with_tail.extend(std::iter::repeat_n(0x5A, 5000));
         std::fs::write(&src, &with_tail).unwrap();
 
         let fix = analyze(&src).unwrap().expect("应识别尾部垃圾");

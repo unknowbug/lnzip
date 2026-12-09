@@ -12,6 +12,16 @@ use crate::menus::Act;
 use crate::state::{cmp_rows, AddPost, App, ArchiveView, Dialog, PendingExtract, PostAction, Row, Task, TaskEvent, TaskKind, ZipAction};
 use crate::sys;
 
+/// 解压后端。用枚举而不是 `Option<&str>`：之前重试分支传 `None`（=7z）
+/// 导致 RAR 在 7z/unrar 之间来回打转。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Backend {
+    /// 按档案类型自动挑（RAR → unrar，其余 → 7z）
+    Auto,
+    /// 强制用 unrar
+    Rar,
+}
+
 impl App {
     // ---------------------------------------------------------------
     // 列举 / 排序 / 状态
@@ -321,7 +331,7 @@ impl App {
         //    绝不"解到一半失败"在目标目录留下残骸。
         // ② 路径冲突先验：计划写出的文件若与目标里已有的**目录**同名（或反之），
         //    这种冲突无法靠覆盖解决，提前拒绝并指出具体路径。
-        let (dest, listed) = match self.preflight_extract_into(&archive, &dest, &names, &opts) {
+        let (dest, listed) = match self.prepare_extract(&archive, &dest, &names, &opts) {
             Some(d) => d,
             None => return,
         };
@@ -380,6 +390,9 @@ impl App {
                 }
             };
             let items = lnzip_core::collide::find(&dest, &entries);
+            if std::env::var_os("LNZIP_DEBUG").is_some() {
+                eprintln!("[ask] entries={} collisions={}", entries.len(), items.len());
+            }
             if !items.is_empty() {
                 self.push_dialog(Dialog::Overwrite(Box::new(crate::state::OverwriteAsk {
                     archive,
@@ -393,8 +406,8 @@ impl App {
             }
         }
 
-        let tool = Self::pick_tool(&archive);
-        self.spawn_extract_with(archive, dest, names, opts, open_after, tool);
+        let backend = Self::pick_backend(&archive);
+        self.spawn_extract_with(archive, dest, names, opts, open_after, backend);
     }
 
     /// 解压结果核对：这次要求的条目在目标里是否都已存在且大小一致。
@@ -427,50 +440,36 @@ impl App {
     }
 
     /// 解压前置检查。返回 false 表示已拦下（弹了口令框或错误框），不要继续解压。
-    fn preflight_extract(
-        &mut self,
-        archive: &Path,
-        dest: &Path,
-        names: &[String],
-        opts: &ExtractOptions,
-    ) -> bool {
-        self.preflight_extract_into(archive, dest, names, opts).is_some()
-    }
-
     /// 前置检查；冲突时自动给出一个干净的目标目录（`X_1`、`X_2`…）。
     /// 返回 None 表示已弹框并放弃本次解压。
-    fn preflight_extract_into(
+    fn prepare_extract(
         &mut self,
         archive: &Path,
         dest: &Path,
-        names: &[String],
+        _names: &[String],
         opts: &ExtractOptions,
     ) -> Option<(PathBuf, Vec<(String, bool)>)> {
         let mut listed: Vec<(String, bool)> = Vec::new();
         // ① 口令
         let is_rar = lnzip_core::rarfallback::looks_like_rar(archive);
-        let pw_ok = if is_rar {
-            // RAR 头部可能不加密 →列目录成功不代表口令可用，这里不做预判，
-            // 交给解压自己报「Incorrect password」，再弹框。
-            true
-        } else if let Some(seven) = self.seven.clone() {
+        // 条目表：所有格式都取（7z 能列 RAR，只是解不了 RAR5 v6 的数据）。
+        // 只有非 RAR 才用「列目录成功」当作口令正确的依据——RAR 头部常常不加密，
+        // 列目录成功不代表口令对，口令交给解压自身判断。
+        let mut pw_ok = is_rar;
+        if let Some(seven) = self.seven.clone() {
             match seven.list(archive, opts.password.as_deref()) {
                 Ok(l) => {
                     listed = l.entries.iter().map(|e| (e.name.clone(), e.is_dir)).collect();
-                    true
+                    pw_ok = true;
                 }
                 Err(e) => {
-                    let msg = e.to_string();
-                    if looks_like_password_error(&msg) {
-                        false
-                    } else {
-                        true
+                    if !is_rar && looks_like_password_error(&e.to_string()) {
+                        pw_ok = false;
                     }
                 }
             }
-        } else {
-            true
-        };
+        }
+
         if !pw_ok {
             self.msg = "需要密码".to_string();
             self.prompt_password(TaskKind::Extract, Some(archive.to_path_buf()));
@@ -481,21 +480,17 @@ impl App {
     }
 
     /// RAR（尤其 RAR5 的 v6 方法）7-Zip 解不了，有 unrar 就直接用它
-    pub fn pick_tool_pub(archive: &Path) -> Option<&'static str> {
-        Self::pick_tool(archive)
-    }
-
-    fn pick_tool(archive: &Path) -> Option<&'static str> {
+    pub fn pick_backend(archive: &Path) -> Backend {
         if lnzip_core::rarfallback::looks_like_rar(archive)
             && lnzip_core::rarfallback::locate().is_some()
         {
-            Some("unrar")
+            Backend::Rar
         } else {
-            None
+            Backend::Auto
         }
     }
 
-    /// `tool`: None = 7z；Some("unrar") = RAR 回退
+    /// 唯一的解压启动实现；后端用 `Backend` 指定，调用方不可能再「传错 None」。
     pub fn spawn_extract_with(
         &mut self,
         archive: PathBuf,
@@ -503,8 +498,13 @@ impl App {
         names: Vec<String>,
         opts: ExtractOptions,
         open_after: bool,
-        tool: Option<&'static str>,
+        backend: Backend,
     ) {
+        let tool = match backend {
+            Backend::Auto => Self::pick_backend(&archive),
+            Backend::Rar => Backend::Rar,
+        };
+        let use_unrar = tool == Backend::Rar;
         let Some(_seven) = self.seven.clone() else {
             self.message("Lnzip", "未找到 7z 命令。");
             return;
@@ -546,7 +546,7 @@ impl App {
                         let _ = cb_tx.send(TaskEvent::Log(l));
                     }
                 };
-                if tool == Some("unrar") {
+                if use_unrar {
                     let r = lnzip_core::rarfallback::extract(
                         &archive2, &dest2, &names, opts.password.as_deref(), &cancel, run,
                     );
@@ -568,7 +568,7 @@ impl App {
             },
         );
         if let Some(t) = &mut self.task {
-            t.ext_tool = tool.map(|s| s.to_string());
+            t.ext_tool = use_unrar.then(|| "unrar".to_string());
         }
     }
 
@@ -581,7 +581,7 @@ impl App {
         archive: PathBuf,
         sources: Vec<PathBuf>,
         opts: AddOptions,
-        post: AddPost,
+        _post: AddPost,
     ) {
         let Some(_seven) = self.seven.clone() else {
             self.message("Lnzip", "未找到 7z 命令。");
@@ -619,7 +619,7 @@ impl App {
     }
 
     pub fn spawn_test(&mut self, archive: PathBuf, pw: Option<String>) {
-        let Some(seven) = self.seven.clone() else { return };
+        let Some(_seven) = self.seven.clone() else { return };
         let use_unrar = lnzip_core::rarfallback::looks_like_rar(&archive)
             && lnzip_core::rarfallback::locate().is_some();
         let total = std::fs::metadata(&archive).map(|m| m.len()).unwrap_or(0);
@@ -734,7 +734,6 @@ impl App {
             pct: 0,
             item: String::new(),
             recent: Vec::new(),
-            renamed_retry: false,
             log: Vec::new(),
             cancel,
             rx,
@@ -818,13 +817,14 @@ impl App {
         let kind = task.kind;
         let log = task.log.join("\n");
         let archive_path = task.archive_path.clone();
-        let candidates = task.pw_candidates.clone();
+        let _candidates = task.pw_candidates.clone();
         let out_dir = task.out_dir.clone();
         let used_password = task.used_password.clone();
         let list_result = task.list_result.clone();
         let estimate = task.estimate.clone();
         let zipfix_out = task.zipfix_out.clone();
         let add_post = task.add_post.clone();
+        let was_unrar = task.ext_tool.as_deref() == Some("unrar");
 
         let cancelled = task.cancel.load(Ordering::SeqCst);
         if cancelled || matches!(finished, Ok(255)) {
@@ -972,64 +972,97 @@ impl App {
                 }
             },
             Ok(_code) => {
-                // 7z 的「口令错」是 exit 2，不是 Err：这里必须按日志识别，
-                // 否则加密档案解压失败只会弹一句无用的 ERROR（实测踩到）。
-                if looks_like_password_error(&log) {
-                    self.prompt_password(kind, archive_path.clone());
-                } else if log.contains("Unsupported Method") {
-                    self.handle_unsupported_method(archive_path.clone(), &log);
-                } else if lnzip_core::zipfix::looks_like_zip_error(&log)
-                    && archive_path.is_some()
-                    && self.try_zip_fix(kind, archive_path.clone(), &log)
-                {
-                    // 已派发修复任务，等它的结果
-                } else if self.all_extracted_ok() {
-                    self.unsupported_retries = 0;
-                    // 7z 有时会在残留目录上打非致命告警（exit 2），但目标文件其实都完整。
-                    // 这时不该弹错误框——先核对目标，全齐了就当成功。
-                    self.msg = "解压完成".to_string();
-                } else if log.contains("Is a directory")
-                    || log.contains("already exists")
-                    || log.contains("Cannot create")
-                    // 目标里同名目录非空时 7z 的真实报错是这一句（实测）
-                    || log.contains("Cannot delete output folder")
-                    || log.contains("Directory not empty")
-                {
-                    // 报错要说人话：先分类，再按类型给不同提示。
-                    // （曾经把所有失败混成"路径/嵌套"问题，被用户吐槽。）
-                    let (kind, names) = lnzip_core::rarfallback::classify_failure(&log);
-                    let dest = self
-                        .pending_extract
+                // 决策逻辑全部在 `failure::decide`（纯函数 + 表驱动测试），这里只调度。
+                // 曾经这一整段是 28 个分支的 else-if 链，每遇到一种新工具输出就加一条。
+                let ctx = crate::failure::Ctx {
+                    all_extracted: self.all_extracted_ok(),
+                    is_rar: archive_path
                         .as_ref()
-                        .map(|pe| pe.dest.display().to_string())
-                        .unwrap_or_default();
-                    let n = names.len();
-                    let body = match kind {
-                        lnzip_core::rarfallback::FailureKind::Encoding => format!(
-                            "有 {n} 个条目的**文件名编码**不受支持（多为日文等非 UTF-8 名字）：\n{}\n\n\
-                             程序已改用 UTF-8 区域设置解压；若仍有漏解，说明档案里这些名字\
-                             本身编码不合法，可用「覆盖方式 → 自动重命名文件」重试。",
-                            names.iter().take(4).cloned().collect::<Vec<_>>().join("\n")
-                        ),
-                        lnzip_core::rarfallback::FailureKind::NameConflict => format!(
-                            "有 {n} 个条目与目标里已有条目**同名冲突**（同名是目录/文件）：\n{}\n\n\
-                             目标目录：{dest}\n可把「覆盖方式」改成「自动重命名文件」后重解。",
-                            names.iter().take(4).cloned().collect::<Vec<_>>().join("\n")
-                        ),
-                        _ => format!(
-                            "有 {n} 个条目未能写出：\n{}\n\n目标目录：{dest}",
-                            log.lines().take(4).collect::<Vec<_>>().join("\n")
-                        ),
-                    };
-                    self.msg = match kind {
-                        lnzip_core::rarfallback::FailureKind::Encoding => "部分文件名编码不支持".to_string(),
-                        lnzip_core::rarfallback::FailureKind::NameConflict => "部分条目同名冲突".to_string(),
-                        _ => "部分条目未能解出".to_string(),
-                    };
-                    self.message("Lnzip", &body);
-                } else {
-                    self.msg = "操作失败".to_string();
-                    self.message("Lnzip", &format!("7z 返回错误：\n{log}"));
+                        .map(|p| lnzip_core::rarfallback::looks_like_rar(p))
+                        .unwrap_or(false),
+                    unrar_available: lnzip_core::rarfallback::locate().is_some(),
+                    already_unrar: was_unrar,
+                    unsupported_retries: self.unsupported_retries,
+                    zip_fixable: lnzip_core::zipfix::looks_like_zip_error(&log)
+                        && archive_path.is_some(),
+                };
+                match crate::failure::decide(&log, &ctx) {
+                    crate::failure::Action::PromptPassword => {
+                        self.prompt_password(kind, archive_path.clone());
+                    }
+                    crate::failure::Action::TreatAsOk => {
+                        self.unsupported_retries = 0;
+                        self.msg = "解压完成".to_string();
+                    }
+                    crate::failure::Action::SwitchToUnrar => {
+                        self.unsupported_retries += 1;
+                        if let Some(pe) = self.pending_extract.clone() {
+                            self.msg = "7-Zip 不支持该 RAR 算法，改用 unrar".to_string();
+                            self.spawn_extract_with(
+                                pe.archive.clone(),
+                                pe.dest.clone(),
+                                pe.names.clone(),
+                                pe.opts.clone(),
+                                pe.open_after,
+                                Backend::Rar,
+                            );
+                        } else {
+                            self.msg = "需要 unrar 才能解这个档案".to_string();
+                        }
+                    }
+                    crate::failure::Action::StopRetrying => {
+                        self.unsupported_retries = 0;
+                        self.msg = "已停止自动重试".to_string();
+                        self.message(
+                            "Lnzip",
+                            &format!(
+                                "这个档案 7-Zip 解不出其中的条目，换后端也没成功（已停止）。\n\n{}\n\n\
+                                 可手工试：\n    unrar x \"{}\" <目标目录>",
+                                Self::tail(&log, 3),
+                                archive_path
+                                    .as_ref()
+                                    .map(|p| p.display().to_string())
+                                    .unwrap_or_default()
+                            ),
+                        );
+                    }
+                    crate::failure::Action::ZipFix => {
+                        let _ = self.try_zip_fix(kind, archive_path.clone(), &log);
+                    }
+                    crate::failure::Action::ReportEncoding(names) => {
+                        let n = names.len();
+                        self.msg = "部分文件名编码不支持".to_string();
+                        self.message(
+                            "Lnzip",
+                            &format!(
+                                "有 {n} 个条目的**文件名编码**不受支持（多为日文等非 UTF-8 名字）：\n{}\n\n\
+                                 程序按 UTF-8 区域解压；若仍漏解，说明档案里这些名字本身编码不合法，\
+                                 可用「覆盖方式 → 自动重命名文件」重试。",
+                                names.iter().take(4).cloned().collect::<Vec<_>>().join("\n")
+                            ),
+                        );
+                    }
+                    crate::failure::Action::ReportConflict(names) => {
+                        let n = names.len();
+                        let dest = self
+                            .pending_extract
+                            .as_ref()
+                            .map(|pe| pe.dest.display().to_string())
+                            .unwrap_or_default();
+                        self.msg = "部分条目同名冲突".to_string();
+                        self.message(
+                            "Lnzip",
+                            &format!(
+                                "有 {n} 个条目与目标里已有条目**同名冲突**（同名是目录/文件）：\n{}\n\n\
+                                 目标目录：{dest}\n可把「覆盖方式」改成「自动重命名文件」后重解。",
+                                names.iter().take(4).cloned().collect::<Vec<_>>().join("\n")
+                            ),
+                        );
+                    }
+                    crate::failure::Action::ReportOther => {
+                        self.msg = "操作失败".to_string();
+                        self.message("Lnzip", &format!("操作失败：\n{}", Self::tail(&log, 6)));
+                    }
                 }
             }
             Err(e) => {
@@ -1055,9 +1088,15 @@ impl App {
         }
     }
 
+    /// 只取日志末尾几行（错误通常刷在最后），前面是进度噪音
+    fn tail(log: &str, n: usize) -> String {
+        let lines: Vec<&str> = log.lines().filter(|l| !l.trim().is_empty()).collect();
+        lines[lines.len().saturating_sub(n)..].join("\n")
+    }
+
     /// 「估计」：对选中项按 4 档压缩方式各压一次到临时文件，报大小/压缩率/用时
     pub fn start_estimate(&mut self) {
-        let Some(seven) = self.seven.clone() else {
+        let Some(_seven) = self.seven.clone() else {
             self.message("Lnzip", "未找到 7z 命令。");
             return;
         };
@@ -1140,122 +1179,6 @@ impl App {
                 let _ = tx.send(TaskEvent::Done(Ok(0)));
             },
         );
-    }
-
-    /// 7-Zip 报 `Unsupported Method`：诊断方法号，对 Zstd/XZ 用系统工具救回来
-    pub fn handle_unsupported_method(&mut self, archive: Option<PathBuf>, log: &str) {
-        let Some(ar) = archive else {
-            self.message("Lnzip", &format!("7z 返回错误：\n{log}"));
-            return;
-        };
-        // 只有「这一次用的还是 7z」才允许换后端——否则会一次次往同一个目标目录重解，
-        // 第二次起就会撞上自己上一次建出来的目录（Cannot create …: Is a directory）。
-        // 自动换后端最多两次：再多就是打转了（用户实测过"无限重解"）
-        self.unsupported_retries += 1;
-        if self.unsupported_retries > 2 {
-            self.unsupported_retries = 0;
-            self.msg = "已停止自动重试".to_string();
-            self.message(
-                "Lnzip",
-                &format!(
-                    "这个档案 7-Zip 解不出其中的条目，自动换后端也失败（已重试 2 次，停止）。\n\n{}\\\n\\\n\
-                     若它是 RAR，试试手工：\n    unrar x \"{}\" <目标目录>",
-                    log.lines().take(3).collect::<Vec<_>>().join("\n"),
-                    ar.display()
-                ),
-            );
-            return;
-        }
-        let already_fallback = self
-            .task
-            .as_ref()
-            .map(|t| t.ext_tool.as_deref() == Some("unrar"))
-            .unwrap_or(false);
-        if !already_fallback && lnzip_core::rarfallback::looks_like_rar(&ar) {
-            if let Some(tool) = lnzip_core::rarfallback::locate() {
-                let pe = self.pending_extract.clone();
-                if let Some(pe) = pe {
-                    self.msg = "7-Zip 不支持该 RAR 方法，改用 unrar 解压".to_string();
-                    let _ = tool;
-                    self.spawn_extract_with(
-                        pe.archive.clone(),
-                        pe.dest.clone(),
-                        pe.names.clone(),
-                        pe.opts.clone(),
-                        pe.open_after,
-                        Some("unrar"),
-                    );
-                    return;
-                }
-            } else {
-                self.msg = "需要 unrar 才能解这个 RAR".to_string();
-                self.message(
-                    "Lnzip",
-                    &format!(
-                        "这个 RAR 用了 7-Zip 不支持的压缩方法（常见于 RAR 7 的 v6 方法）：\n{}\n\n\
-                         7-Zip 26.02 无解。安装 unrar 后重试即可（Lnzip 会自动调用它）：\n\
-                         \n    sudo apt install unrar\n",
-                        log.lines().take(4).collect::<Vec<_>>().join("\n")
-                    ),
-                );
-                return;
-            }
-        }
-        let list = lnzip_core::zipmethod::unsupported(&ar).unwrap_or_default();
-        if list.is_empty() {
-            // 不是可解析的 ZIP（RAR/7z 里的私有方法等）：给通用提示
-            self.msg = "档案中有 7-Zip 不支持的压缩方法".to_string();
-            self.message(
-                "Lnzip",
-                &format!(
-                    "7-Zip 无法解出其中的条目：\n{}\n\n\
-                     这一类条目通常用了 7-Zip 未内置的编解码器（例如 Zstd）。\
-                     若是 RAR，可试试更新的 7-Zip 或 unar/unrar。",
-                    log.lines().take(6).collect::<Vec<_>>().join("\n")
-                ),
-            );
-            return;
-        }
-        let dest = self
-            .pending_extract
-            .as_ref()
-            .map(|pe| pe.dest.clone())
-            .unwrap_or_else(|| self.cwd.clone());
-        let names: Vec<String> = list.iter().map(|e| e.name.clone()).collect();
-        let report = lnzip_core::zipmethod::rescue(&ar, &dest, &names).ok();
-
-        let mut lines: Vec<String> = vec![
-            format!("档案里有 {} 个条目用了 7-Zip 不支持的压缩方法：", list.len()),
-        ];
-        for e in list.iter().take(8) {
-            lines.push(format!("  {}  —  {}", e.name, lnzip_core::zipmethod::method_name(e.method)));
-        }
-        if list.len() > 8 {
-            lines.push(format!("  …另有 {} 个", list.len() - 8));
-        }
-        lines.push(String::new());
-        match report {
-            Some(r) if r.ok > 0 => {
-                lines.push(format!("已用系统工具救出 {} 个到：{}", r.ok, dest.display()));
-                for (n, why) in r.failed.iter().chain(r.skipped.iter()).take(5) {
-                    lines.push(format!("  未处理：{n} — {why}"));
-                }
-            }
-            Some(r) => {
-                lines.push("没能救出内容：".to_string());
-                for (n, why) in r.failed.iter().chain(r.skipped.iter()).take(5) {
-                    lines.push(format!("  {n} — {why}"));
-                }
-                lines.push(String::new());
-                lines.push("可安装对应工具后重试（Zstd 需要 zstd，XZ 需要 xz）；".to_string());
-                lines.push("未知/私有方法只能换用其它解压工具。".to_string());
-            }
-            None => {
-                lines.push("诊断失败，无法自动救援。".to_string());
-            }
-        }
-        self.msg = format!("有 {} 个条目 7-Zip 不支持", list.len());
-        self.message("Lnzip", &lines.join("\n"));
     }
 
     /// ZIP 拼接失败：派发「分析 + 生成修复副本」任务，成功后自动继续原动作。
@@ -1414,10 +1337,7 @@ impl App {
             }
             Act::Refresh => self.reload(),
             Act::SelectColumns => self.msg = "选择列：使用表头拖拽调整宽度".to_string(),
-            Act::Wizard | Act::TbWizard => self.open_add_dialog(true),
-            Act::Repair | Act::TbRepair => {
-                self.message("修复档案", "7z 不提供档案修复功能。\n（WinRAR 的修复仅适用于 RAR 格式）");
-            }
+            Act::TbWizard => self.open_add_dialog(true),
             Act::ToSfx | Act::TbSfx => self.convert_to_sfx(),
             Act::TestArchive | Act::TbTest => {
                 if let Some(ar) = &self.archive {
@@ -1432,7 +1352,7 @@ impl App {
                     }
                 }
             }
-            Act::Report | Act::Benchmark | Act::Help | Act::AddFavorite | Act::OrganizeFavorites => {
+            Act::Help | Act::AddFavorite | Act::OrganizeFavorites => {
                 self.msg = "该功能在本版本中未实现".to_string();
             }
             Act::Options => {
@@ -1457,9 +1377,6 @@ impl App {
             Act::TbFind => self.push_dialog(Dialog::Find(Box::new(crate::dialogs_misc::FindDialog::new()))),
             Act::TbInfo => self.open_info(),
             Act::TbEstimate => self.start_estimate(),
-            Act::TbVirus | Act::TbComment | Act::TbProtect => {
-                self.msg = "该功能需要 Windows 组件或在 7z 中不可用".to_string();
-            }
             Act::ExtractHere => self.extract_here(),
             Act::CopyPath => {
                 let paths: Vec<String> = self
@@ -1665,9 +1582,11 @@ impl App {
             .map(|s| format!("{}.exe", s.to_string_lossy()))
             .unwrap_or_else(|| "archive.exe".into());
         let target = self.cwd.join(name);
-        let mut opts = AddOptions::default();
-        opts.sfx = Some(module);
-        opts.format = "7z".into();
+        let opts = AddOptions {
+            sfx: Some(module),
+            format: "7z".into(),
+            ..Default::default()
+        };
         self.spawn_add(target, src, opts);
     }
 }

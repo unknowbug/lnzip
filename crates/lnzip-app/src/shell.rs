@@ -70,10 +70,7 @@ impl eframe::App for App {
                 Some(_) => "Lnzip".to_string(),
                 None => "Lnzip".to_string(),
             };
-            match w::caption_with_pointer(ui, cap, &title, None, true, false, &crate::sys::pointer_global) {
-                w::CaptionHit::Close => self.close_compact(&ctx),
-                _ => {}
-            }
+            if w::caption_with_pointer(ui, cap, &title, None, true, false, &crate::sys::pointer_global) == w::CaptionHit::Close { self.close_compact(&ctx) }
             // 对话框在标题条以下居中
             self.window_rect =
                 Rect::from_min_max(pos2(full.left(), full.top() + TITLEBAR_H), full.max);
@@ -530,7 +527,7 @@ impl App {
         let mut x = full.left() + 4.0;
         let font = font();
         for (i, m) in self.menu_model.iter().enumerate() {
-            let wdt = text_measure(&m.title, font.clone()) + MENU_ITEM_PAD_X * 2.0;
+            let wdt = text_measure(m.title, font.clone()) + MENU_ITEM_PAD_X * 2.0;
             if i == idx {
                 return Rect::from_min_size(pos2(x, y), vec2(wdt, MENUBAR_H));
             }
