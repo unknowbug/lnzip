@@ -291,6 +291,90 @@ impl App {
     // 解压 / 压缩 / 测试 / 删除
     // ---------------------------------------------------------------
 
+    /// 解压选中条目时的"提根"处理：解到暂存目录 → 搬到目标 → 清理。
+    ///
+    /// 只在 `names` 非空（用户选了具体条目）时启用；整档解压仍走原路径。
+    fn stage_and_promote(
+        &mut self,
+        archive: &Path,
+        dest: &Path,
+        names: &[String],
+        opts: &lnzip_core::seven::ExtractOptions,
+        _backend: Backend,
+    ) -> bool {
+        use lnzip_core::selection;
+        let anchor = selection::anchor(names);
+        let stage = selection::staging_dir(dest);
+        if std::env::var_os("LNZIP_DEBUG").is_some() {
+            eprintln!("[stage] names={names:?} anchor={anchor:?} dest={}", dest.display());
+        }
+        let _ = std::fs::remove_dir_all(&stage);
+        if std::fs::create_dir_all(&stage).is_err() {
+            return false;
+        }
+        // 同步解到暂存目录（选中条目通常很少，直接同步跑，省掉进度框的复杂度）
+        let res = if Self::pick_backend(archive) == Backend::Rar {
+            let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            lnzip_core::rarfallback::extract(
+                archive,
+                &stage,
+                names,
+                opts.password.as_deref(),
+                &cancel,
+                |_| {},
+            )
+            .map(|c| c)
+        } else if let Some(seven) = self.seven.clone() {
+            let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            seven
+                .extract(archive, &stage, names, opts, &cancel, |_| {})
+                .map(|c| c)
+        } else {
+            Err(lnzip_core::seven::SevenError::NotFound)
+        };
+
+        let ok;
+        match res {
+            Ok(code) if code <= 1 => {
+                let roots = selection::roots(names, &anchor);
+                let mut all = true;
+                if std::env::var_os("LNZIP_DEBUG").is_some() {
+                    eprintln!("[stage] roots={roots:?} stage_has={}", stage.exists());
+                }
+                for r in roots {
+                    let from = stage.join(anchor.trim_matches('/')).join(&r);
+                    let from = if anchor.is_empty() { stage.join(&r) } else { from };
+                    let to = dest.join(&r);
+                    if let Some(parent) = to.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    if std::env::var_os("LNZIP_DEBUG").is_some() {
+                        eprintln!("[stage] move {} -> {} (exists={})", from.display(), to.display(), from.exists());
+                    }
+                    if from.exists() {
+                        if selection::move_into(&from, &to).is_err() {
+                            all = false;
+                        }
+                    } else {
+                        all = false;
+                    }
+                }
+                ok = all;
+            }
+            _ => ok = false,
+        }
+        let _ = std::fs::remove_dir_all(&stage);
+        if ok {
+            self.msg = "解压完成".to_string();
+            if let Some(d) = self.pending_extract.as_ref().map(|pe| pe.dest.clone()) {
+                if self.pending_extract.as_ref().map(|pe| pe.open_after).unwrap_or(false) {
+                    sys::open_with_system(&d);
+                }
+            }
+        }
+        ok
+    }
+
     pub fn spawn_extract(
         &mut self,
         archive: PathBuf,
@@ -323,6 +407,16 @@ impl App {
                         break;
                     }
                 }
+            }
+        }
+
+        // 选中具体条目时：以**选中项为根**解压（WinRAR 及主流压缩软件行为）。
+        // 做法是解到目标目录里的暂存子目录，再把去掉公共父级后的根搬上来；
+        // 失败就回落到普通解压，避免用户什么都拿不到。
+        if !names.is_empty() && self.task.is_none() {
+            let backend = Self::pick_backend(&archive);
+            if self.stage_and_promote(&archive, &dest, &names, &opts, backend) {
+                return;
             }
         }
 

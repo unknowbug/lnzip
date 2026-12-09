@@ -1,3 +1,15 @@
+lnzip (1.4.5-1) UNRELEASED; urgency=medium
+
+  * 选中条目解压时**以选中项为根**（WinRAR 及主流压缩软件行为）：
+    · 只解选中的条目（原本就如此）；
+    · 落地路径不再带档案内的父级目录——选 `src/A200/Deeper/g.txt` 解出
+      `目标/g.txt`，选 `src/A200/Deeper/Dir/` 解出 `目标/Dir/…`。
+    实现：解到目标内的暂存子目录，再把去掉公共父级后的根搬上来（同盘 rename，
+    目标已有同名目录时递归合并、不动未涉及的文件）；失败自动回落普通解压。
+  * 判定逻辑抽到 `lnzip-core::selection`（anchor/strip/roots/move_into），5 条单测。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Tue, 09 Dec 2026 17:00:00 +0800
+
 lnzip (1.4.4-1) UNRELEASED; urgency=medium
 
   * 在档案管理器中打开档案后点「解压」，默认目标改为**档案所在文件夹**，

@@ -6,6 +6,7 @@ pub mod zipfix;
 pub mod collide;
 pub mod zipmethod;
 pub mod rarfallback;
+pub mod selection;
 
 pub use model::*;
 pub use seven::*;
