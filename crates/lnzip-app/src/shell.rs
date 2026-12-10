@@ -199,6 +199,21 @@ impl App {
             // 无操作，保留 WinRAR 的「点空白取消选择」行为
         }
 
+        // ---- 帧耗时看门狗 ----
+        // 单帧超过 5 秒说明某一层在阻塞（锁/同步 X 调用/大 I-O），
+        // 打印出来便于定位；正常情况不会触发。
+        if let Some(t0) = self.frame_started_at.get() {
+            let dt = t0.elapsed();
+            if dt.as_secs_f32() > 5.0 {
+                eprintln!(
+                    "[frame] 单帧耗时 {:.1}s（dialogs={} task={}）",
+                    dt.as_secs_f32(),
+                    self.dialogs.len(),
+                    self.task.is_some()
+                );
+            }
+        }
+
         // ---- 6 状态栏 ----
         if self.settings.show_statusbar {
             let srect = Rect::from_min_size(

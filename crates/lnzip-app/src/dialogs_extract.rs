@@ -164,12 +164,10 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut ExtractDialog, rect: Rec
         let hist: Vec<String> = app.settings.extract_history.clone();
         let edit_id = ui.make_persistent_id(("clsedit", "extract-dest"));
         let focused = ui.memory(|m| m.has_focus(edit_id));
-        // 首次出现时把焦点放到目标路径框：用户可以直接改路径（WinRAR 也是如此）
-        let first_id = egui::Id::unique(("extract-dest-focus-once", crate::dialogs::dlg_gen(ui.ctx())));
-        if ui.data(|d| d.get_temp::<bool>(first_id).is_none()) {
-            ui.data_mut(|d| d.insert_temp(first_id, true));
-            ui.memory_mut(|m| m.request_focus(edit_id));
-        }
+        // 首次出现时把焦点放到目标路径框（只在闭包外请求，见 dialogs::draw）。
+        // 注意：**不能**在这里调 ui.memory_mut()——Area 闭包内 egui 已持有 memory 读锁，
+        // 再请求写锁会自锁（实测触发 epaint 的 "Failed to acquire RwLock write" panic）。
+
 
         // 历史切换：滚轮与上下方向键行为一致（都走这一条路径）。
         // 注意用 raw_scroll_delta：smooth_scroll_delta 会在多帧里衰减，

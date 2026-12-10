@@ -152,16 +152,22 @@ pub fn handle_title(ctx: &Context, full: Rect, kind: Kind, maximized: bool) -> T
     let vpos_id = id.with("vpos");
     let ppp = ctx.pixels_per_point().max(0.1);
 
-    let (pressed, down, released, ptr_local, ptr_global) = ctx.input(|i| {
+    let (pressed, down, released, ptr_local, vpos) = ctx.input(|i| {
         (
             i.pointer.primary_pressed(),
             i.pointer.primary_down(),
             i.pointer.primary_released(),
             i.pointer.interact_pos(),
-            crate::sys::pointer_global().map(|(x, y)| pos2(x / ppp, y / ppp)),
+            i.viewport().outer_rect.map(|r| r.min),
         )
     });
-    let ptr = ptr_global.or(ptr_local);
+    // 指针全局坐标：用「窗口位置 + 窗口内坐标」算，**不要**每帧向 X 服务器做
+    // 同步查询（query_pointer().reply()）。拖动时我们同时在发 OuterPosition，
+    // 那条同步往返会和窗口管理器互相等待，把 UI 线程锁死（实测表现：拖动后
+    // 整个窗口点不动、CPU ~0%，release 构建下永不恢复）。
+    let ptr = vpos.zip(ptr_local).map(|(v, p)| v + p.to_vec2());
+    let ptr = ptr.map(|p| pos2(p.x, p.y));
+    let _ = ppp;
 
     let active: bool = ctx.data(|d| d.get_temp(drag_id).unwrap_or(false));
     let mut action = TitleAction::None;
@@ -179,26 +185,27 @@ pub fn handle_title(ctx: &Context, full: Rect, kind: Kind, maximized: bool) -> T
 
     if active && pressed {
         // 上一次拖动的结束事件可能丢了（切窗口/跨屏松手）：新的按下重新锚定
-        if let (Some(p), Some(v)) = (ptr_local, ctx.input(|i| i.viewport().outer_rect).map(|r| r.min))
-        {
+        if let (Some(p), Some(v)) = (ptr_local, vpos) {
+            // 注意：ctx.input 必须在 data_mut 之前取，否则同一把锁嵌套 → 死锁
+            let now = ctx.input(|i| i.time);
             ctx.data_mut(|d| {
                 d.insert_temp(start_id, ptr.unwrap_or(p));
                 d.insert_temp(vpos_id, v);
-                d.insert_temp(id.with("since"), ctx.input(|i| i.time));
+                d.insert_temp(id.with("since"), now);
             });
         }
         return action;
     }
     if !active {
         if pressed && !maximized {
-            if let (Some(p), Some(v)) = (ptr_local, ctx.input(|i| i.viewport().outer_rect).map(|r| r.min))
-            {
+            if let (Some(p), Some(v)) = (ptr_local, vpos) {
                 if rect.contains(p) {
+                    let now = ctx.input(|i| i.time);
                     ctx.data_mut(|d| {
                         d.insert_temp(drag_id, true);
                         d.insert_temp(start_id, ptr.unwrap_or(p));
                         d.insert_temp(vpos_id, v);
-                        d.insert_temp(id.with("since"), ctx.input(|i| i.time));
+                        d.insert_temp(id.with("since"), now);
                     });
                 }
             }
