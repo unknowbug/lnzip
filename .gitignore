@@ -17,3 +17,8 @@
 # 本地备份
 Cargo.lock.bak
 vendor/
+
+# 代理/框架工作目录：与对方编译本工程无关，不进库
+/knowledge/
+/.investigations/
+/.artifacts/
