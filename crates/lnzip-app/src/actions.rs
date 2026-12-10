@@ -251,9 +251,26 @@ impl App {
         let Some(ar) = &self.archive else { return };
         let archive = ar.path.clone();
         let name = row.entry.clone();
-        // 「查看」= 把这一条解到缓存查看目录，然后用系统默认程序打开。
-        // 目录按 pid 分开（safe_fs::view_dir 已带 pid），退出时由 safe_fs 清理自己的临时目录。
-        let dir = lnzip_core::safe_fs::view_dir();
+        // 「查看」= 把这一条解到**系统临时目录**，再用系统默认程序打开。
+        // 目录名用条目 CRC32（<tmp>/lnzip-<crc32>/）：同一文件重复查看复用同一目录，
+        // 不会随"多看几个文件"把用户磁盘撑大；回收交给系统的 tmp 清理机制。
+        let crc = row
+            .crc
+            .trim()
+            .chars()
+            .all(|c| c.is_ascii_hexdigit())
+            .then(|| u32::from_str_radix(row.crc.trim(), 16).ok())
+            .flatten()
+            .unwrap_or_else(|| {
+                // 没有 CRC（部分格式不给）：用条目名算一个稳定值
+                let mut h: u32 = 0x811c9dc5;
+                for b in row.name.as_bytes() {
+                    h ^= *b as u32;
+                    h = h.wrapping_mul(0x01000193);
+                }
+                h
+            });
+        let dir = lnzip_core::safe_fs::view_dir_for(crc);
         let _ = std::fs::create_dir_all(&dir);
         let opts = ExtractOptions {
             password: self.pw.session.clone(),

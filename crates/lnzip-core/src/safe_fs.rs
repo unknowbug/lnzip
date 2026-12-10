@@ -111,15 +111,20 @@ pub fn backup_own_config(path: &Path) -> std::io::Result<()> {
     std::fs::copy(path, &bak).map(|_| ())
 }
 
-/// 「查看」功能需要把单个条目落到一个真实文件才能交给外部查看器。
-/// 目录固定在本程序命名空间下：`<cache>/lnzip/view-<pid>/`。
+/// 「查看」功能要把单个条目落成真实文件才能交给外部查看器。
+///
+/// 目录放在**系统临时目录**下、按条目 CRC32 命名：`<tmp>/lnzip-<crc32>/`。
+/// 理由：
+/// * 放 `~/.cache` 会随"点开看几个文件"持续占用用户磁盘，且用户不知道去哪清；
+/// * 放 `<tmp>` 由系统（systemd-tmpfiles / 各发行版 tmp 清理）自动回收；
+/// * 用 CRC32 命名，同一个文件重复查看永远复用同一目录，不会无限增长。
+pub fn view_dir_for(crc32: u32) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("lnzip-{:08x}", crc32))
+}
+
+/// 兼容旧调用：无 CRC 时按进程号分目录（仍然在系统临时目录下）。
 pub fn view_dir() -> std::path::PathBuf {
-    let base = std::env::var_os("XDG_CACHE_HOME")
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".cache")))
-        .unwrap_or_else(std::env::temp_dir)
-        .join("lnzip");
-    base.join(format!("view-{}", std::process::id()))
+    std::env::temp_dir().join(format!("lnzip-view-{}", std::process::id()))
 }
 
 /// 创建符号链接（解压档案里的 symlink 条目时用）。
