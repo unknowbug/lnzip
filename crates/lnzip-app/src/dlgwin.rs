@@ -17,7 +17,7 @@ fn appear_id_used(ctx: &egui::Context, gen: u32) -> bool {
     ctx.data_mut(|d| d.insert_temp(id, true));
     !seen
 }
-use egui::{pos2, Rect, Sense};
+use egui::{pos2, Sense};
 
     /// 每个对话框作为**独立 OS 窗口**渲染（egui immediate viewport）。
     ///
@@ -29,12 +29,9 @@ pub fn show_all(app: &mut App, ctx: &egui::Context) {
         if n == 0 {
             return;
         }
-        // 模态：主窗口除标题栏外不吃输入（真窗口在系统层独立，不会被它挡住）
-        let full = app.window_rect;
-        let block = Rect::from_min_max(
-            pos2(full.left(), full.top() + lnzip_ui::theme::TITLEBAR_H),
-            full.max,
-        );
+        // 模态：主窗口整窗不吃输入（含标题栏）。
+        // 与 WinRAR/Windows 一致：模态对话框打开时父窗口完全禁用（不能点、不能拖）。
+        let block = app.window_rect;
         egui::Area::new(egui::Id::unique("dlg_blocker"))
             .order(egui::Order::Middle)
             .fade_in(false)

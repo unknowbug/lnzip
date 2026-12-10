@@ -12,7 +12,6 @@ use lnzip_ui::widgets::{MenuItem, ToolButton};
 
 use crate::menus::{self, Act};
 use crate::state::{App, Dialog};
-use crate::sys;
 
 impl eframe::App for App {
     /// 窗口清屏色 = 窗口底色。不设的话未被绘制覆盖的边缘会露出默认黑色，
@@ -54,11 +53,11 @@ impl eframe::App for App {
                 let s = top.size();
                 vec2(
                     (s.x + 20.0 + off).max(360.0),
-                    (s.y + TITLEBAR_H + 16.0 + off).max(200.0),
+                    (s.y + 16.0 + off).max(200.0),
                 )
             } else if self.task.is_some() {
                 // 进度内容 168 高 + 标题栏 + 上下留白，别留一大片空白
-                vec2(460.0, TITLEBAR_H + 168.0 + 24.0)
+                vec2(460.0, 168.0 + 24.0)
             } else {
                 vec2(468.0, 430.0)
             };
@@ -66,26 +65,23 @@ impl eframe::App for App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(want));
             }
 
-            // 轻量模式：只显示一条标题与对话框本体（右键「解压」时不该弹整个主界面）
-            let cap = Rect::from_min_size(full.min, vec2(full.width(), TITLEBAR_H));
-            // 标题只写程序名：对话框自己已经有标题条，不重复
+            // 轻量模式：窗口就是对话框（系统标题栏，与主窗口一致）
             let title = match self.dialogs.last() {
-                Some(crate::state::Dialog::Extract(_)) => "Lnzip 解压".to_string(),
-                Some(_) => "Lnzip".to_string(),
-                None => "Lnzip".to_string(),
+                Some(crate::state::Dialog::Extract(_)) => "Lnzip 解压",
+                Some(_) => "Lnzip",
+                None => "Lnzip",
             };
-            if w::caption_with_pointer(ui, cap, &title, None, true, false, &crate::sys::pointer_global) == w::CaptionHit::Close { self.close_compact(&ctx) }
-            // 对话框在标题条以下居中
-            self.window_rect =
-                Rect::from_min_max(pos2(full.left(), full.top() + TITLEBAR_H), full.max);
+            if self.win_title != title {
+                self.win_title = title.to_string();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.to_string()));
+            }
+            self.window_rect = full;
             self.draw_menu_popup(&ctx);
             // 顺序很重要：先画进度（含遮挡层），再画对话框。
             // 反过来时，任务未及时清空会让进度遮挡层盖住对话框 —— 表现为
             // 「取消解压后再打开解压框，什么都点不了」（用户实测）。
             self.draw_progress(&ctx);
             self.draw_dialogs(&ctx);
-            // 标题栏拖动（最上层，进度框/对话框开着也能拖）
-            let _ = crate::window::handle_title(&ctx, full, crate::window::Kind::Compact, false);
             // 没有任务也没有对话框了就退出
             if self.task.is_none() && self.dialogs.is_empty() && !self.clipboard.is_some() {
                 self.close_compact(&ctx);
@@ -111,13 +107,6 @@ impl eframe::App for App {
         // 同上：进度在对话框之下
         self.draw_progress(&ctx);
         self.draw_dialogs(&ctx);
-        if crate::window::handle_title(&ctx, full, crate::window::Kind::Main, self.maximized)
-            == crate::window::TitleAction::ToggleMax
-        {
-            self.maximized = !self.maximized;
-            let m = self.maximized;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(m));
-        }
     }
 }
 
@@ -132,19 +121,13 @@ impl App {
         let mut y = full.top();
 
         // ---- 1 标题栏 ----
-        let cap = Rect::from_min_size(pos2(full.left(), y), vec2(full.width(), TITLEBAR_H));
+        // 主窗口现在用**系统标题栏**（与对话框一致），这里不再自绘。
+        // 窗口标题仍然有用：WM 任务栏/标题显示当前路径。
         let title = format!("{} - Lnzip", self.location_label());
-        match w::caption_with_pointer(ui, cap, &title, None, false, self.maximized, &crate::sys::pointer_global) {
-            w::CaptionHit::Close => self.request_quit(),
-            w::CaptionHit::Min => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
-            w::CaptionHit::Max => {
-                self.maximized = !self.maximized;
-                ui.ctx()
-                    .send_viewport_cmd(egui::ViewportCommand::Maximized(self.maximized));
-            }
-            _ => {}
+        if self.win_title != title {
+            self.win_title = title.clone();
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title));
         }
-        y += TITLEBAR_H;
 
         // ---- 2 菜单栏 ----
         let mrect = Rect::from_min_size(pos2(full.left(), y), vec2(full.width(), MENUBAR_H));
@@ -245,13 +228,6 @@ impl App {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
-    fn request_quit(&mut self) {
-        self.settings.cols = self.list.cols;
-        self.settings.view = self.list.view;
-        self.settings.save(&sys::config_path());
-        self.pw.save();
-        std::process::exit(0);
-    }
 
     // ---------------------------------------------------------------
     // 工具栏模型

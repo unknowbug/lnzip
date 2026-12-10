@@ -587,6 +587,8 @@ pub struct App {
     pub path_input: String,
     /// 地址栏控件矩形（下拉弹层判断"点击是否落在控件上"用）
     pub path_combo_rect: egui::Rect,
+    /// 当前窗口标题（避免每帧发 Title 命令）
+    pub win_title: String,
     /// 已经给系统窗口摆过位置的对话框代次（之后位置交给窗口管理器）
     pub dlg_positioned: std::collections::BTreeSet<u32>,
     /// 当前帧开始时刻（帧耗时看门狗用）
@@ -659,6 +661,7 @@ impl App {
             cancel_requested_at: None,
             path_input: String::new(),
             path_combo_rect: egui::Rect::NOTHING,
+            win_title: String::new(),
             dlg_positioned: std::collections::BTreeSet::new(),
             frame_started_at: std::cell::Cell::new(None),
             dialog_gen: 0,

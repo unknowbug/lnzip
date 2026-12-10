@@ -10,7 +10,7 @@
 //! 3. **层序**：内容 < 对话框 < 进度框 < 标题栏热区（本模块最后调用）。
 //! 4. **持久化**：主窗口与轻量面板各记一套位置（`pos` / `pos_compact`）。
 
-use egui::{pos2, Context, Id, Rect, ViewportCommand};
+use egui::{pos2, Context, ViewportCommand};
 
 use crate::state::App;
 
@@ -124,145 +124,10 @@ pub fn track_position(app: &mut App, ctx: &Context) {
     }
 }
 
-/// 标题栏可拖动区域（右侧按钮除外）。
-pub fn drag_rect(full: Rect, kind: Kind) -> Rect {
-    let reserve = match kind {
-        Kind::Main => lnzip_ui::theme::TITLE_BTN_W * 3.0 + 2.0,
-        Kind::Compact | Kind::Progress => 34.0,
-    };
-    Rect::from_min_max(
-        full.min,
-        pos2((full.right() - reserve).max(full.left() + 20.0), full.top() + lnzip_ui::theme::TITLEBAR_H),
-    )
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum TitleAction {
-    None,
-    ToggleMax,
-}
-
-/// 标题栏拖动 + 双击最大化。
-///
-/// 关键点：**不读 Response 判断拖动**。egui 的控件仲裁会被同层/上层的
-/// 遮挡控件干扰（实测：`hovered=true` 但 `drag_started` 永远为 false，
-/// 于是进度框一出现窗口就拖不动）。这里直接读指针原始状态，
-/// 只要按下的位置落在标题栏热区内就开始拖，谁也抢不走。
-pub fn handle_title(ctx: &Context, full: Rect, kind: Kind, maximized: bool) -> TitleAction {
-    let rect = drag_rect(full, kind);
-    let id = Id::unique(("window-title-drag", kind as u8));
-    let drag_id = id.with("active");
-    let start_id = id.with("start");
-    let vpos_id = id.with("vpos");
-    let ppp = ctx.pixels_per_point().max(0.1);
-
-    // 屏幕绝对坐标：拖动必须用它。用"窗口位置 + 窗口内坐标"会形成正反馈
-    // （窗口一动，窗口内坐标就朝反方向跳），实测指针走 50px 窗口跑 200px。
-    // 最大化状态必须以**视口**为准：窗口管理器最大化时（双击标题栏/WM 快捷键），
-    // 我们的布尔量不会变，于是标题栏按下会去手动拖动，每帧发 OuterPosition
-    // 和 WM 对打 —— 表现就是"最大化后整个界面点不动"（用户实测）。
-    let maximized = ctx
-        .input(|i| i.viewport().maximized)
-        .unwrap_or(maximized);
-    let (pressed, down, released, ptr_local, focused, now) = ctx.input(|i| {
-        (
-            i.pointer.primary_pressed(),
-            i.pointer.primary_down(),
-            i.pointer.primary_released(),
-            i.pointer.interact_pos().or_else(|| i.pointer.latest_pos()),
-            i.focused,
-            i.time,
-        )
-    });
-
-    // 只有按下/拖动中才查 X 指针：pointer_global() 是同步往返（query_pointer().reply()），
-    // 平时每帧查一次会白白占用 X 通道，列表/解压在后台跑时更容易拖慢界面。
-    let want_ptr = {
-        let a: bool = ctx.data(|d| d.get_temp(drag_id).unwrap_or(false));
-        a || pressed
-    };
-    let ptr = if want_ptr {
-        crate::sys::pointer_global().map(|(x, y)| pos2(x / ppp, y / ppp))
-    } else {
-        None
-    };
-
-    let active: bool = ctx.data(|d| d.get_temp(drag_id).unwrap_or(false));
-    let mut action = TitleAction::None;
-
-    // 用 Middle：对话框（Foreground）与窗体标题栏重叠时，对话框优先接收拖动。
-    // 之前两者都是 Foreground，同层按 layer id 排序，重叠时会把拖动抢给窗体。
-    let resp = egui::Area::new(id)
-        .order(egui::Order::Middle)
-        .fade_in(false)
-        .fixed_pos(rect.min)
-        .show(ctx, |ui| {
-            ui.interact(rect, ui.scope_id().with("hit"), egui::Sense::click_and_drag())
-        })
-        .inner;
-    if resp.double_clicked() && !maximized {
-        action = TitleAction::ToggleMax;
-    }
-
-    // 结束：失焦（切窗口后松手收不到 Released）也必须中止，否则状态卡在"拖动中"
-    if active && (released || !down || !focused) {
-        ctx.data_mut(|d| {
-            d.remove_temp::<bool>(drag_id);
-            d.remove_temp::<egui::Pos2>(start_id);
-            d.remove_temp::<egui::Pos2>(vpos_id);
-        });
-        return action;
-    }
-
-    if !active {
-        if pressed && !maximized {
-            if let Some(p) = ptr_local {
-                if rect.contains(p) {
-                    if let Some(v) = ctx.input(|i| i.viewport().outer_rect).map(|r| r.min) {
-                        // ctx.input 必须在 data_mut 之前取，否则同一把锁嵌套 → 死锁
-                        let g0 = ptr.unwrap_or(p);
-                        ctx.data_mut(|d| {
-                            d.insert_temp(drag_id, true);
-                            d.insert_temp(start_id, g0);
-                            d.insert_temp(vpos_id, v);
-                        });
-                    }
-                }
-            }
-        }
-        return action;
-    }
-
-    // 拖动中：窗口位置 = 按下时的窗口位置 + 指针屏幕位移
-    let st = ctx
-        .data(|d| d.get_temp::<egui::Pos2>(start_id))
-        .zip(ctx.data(|d| d.get_temp::<egui::Pos2>(vpos_id)));
-    if active {
-        ctx.request_repaint_after(std::time::Duration::from_millis(8));
-    }
-    if let (Some((g0, v0)), Some(g1)) = (st, ptr) {
-        let d = g1 - g0;
-        if d.length() > 0.5 {
-            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(v0 + d));
-        }
-    }
-    let _ = now;
-    action
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn drag_rect_reserves_buttons() {
-        let full = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(900.0, 560.0));
-        let r = drag_rect(full, Kind::Main);
-        assert!((r.right() - (900.0 - lnzip_ui::theme::TITLE_BTN_W * 3.0 - 2.0)).abs() < 0.01);
-        assert!((r.height() - lnzip_ui::theme::TITLEBAR_H).abs() < 0.01);
-        let rc = drag_rect(full, Kind::Compact);
-        assert!((rc.right() - (900.0 - 34.0)).abs() < 0.01);
-    }
 
     #[test]
     fn default_sizes() {

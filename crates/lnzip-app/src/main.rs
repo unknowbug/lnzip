@@ -105,7 +105,8 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(inner)
             .with_min_inner_size(if compact { [420.0, 200.0] } else { [660.0, 420.0] })
-            .with_decorations(false)
+            // 用系统标题栏：与对话框窗口样式统一，拖动/最大化交给 WM
+            .with_decorations(true)
             .with_resizable(true)
             .with_title("Lnzip"),
         centered: true,
