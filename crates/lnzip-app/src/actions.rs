@@ -1534,7 +1534,16 @@ impl App {
         };
         if let Some(ar) = &self.archive {
             let archive = ar.path.clone();
-            let dest = self.cwd.clone();
+            // 「解压到当前文件夹」也经 policy，三个入口同源
+            let dest = crate::policy::default_extract_dest(
+                crate::policy::EntryPoint::ExtractHere,
+                &crate::policy::DestCtx {
+                    archive: Some(&archive),
+                    subject: None,
+                    cwd: &self.cwd,
+                    history: &[],
+                },
+            );
             let names: Vec<String> = rows.iter().map(|r| r.entry.clone()).collect();
             self.spawn_extract(archive, dest, names, opts, false);
             return;

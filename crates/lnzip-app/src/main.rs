@@ -4,6 +4,7 @@
 //! 全部通过 `/usr/bin/7z` 子进程完成，界面为纯自绘 Win32 classic 控件。
 
 mod actions;
+mod policy;
 mod dialogs;
 mod dialogs_add;
 mod dialogs_extract;

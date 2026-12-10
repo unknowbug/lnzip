@@ -253,6 +253,22 @@ gh variable set GITCODE_USER  --repo unknowbug/lnzip --body xiao19881026   # 可
 伪装包打不开、进度框卡死、"无限重解"等），已从 Releases 页面撤下，仅供历史归档；
 排障请以 1.4.0 为基准。
 
+## 开发：改动自检
+
+提交前必须跑：
+
+```bash
+bash scripts/audit.sh     # 单测 + clippy + 静态禁令（删除调用、默认值集中）
+```
+
+结构约束（由 `crates/lnzip-core/tests/{safety,architecture}.rs` 强制）：
+
+* 删除能力只允许存在于 `safe_fs.rs`；产品代码里出现 `remove_*` 直接测试失败；
+* 解压默认目标只能由 `policy.rs::default_extract_dest` 计算，三个入口（主窗口 / 右键 / 解压到当前文件夹）共用一份规则；
+* 下拉列表只有 `popup_list` 一份实现；对话框栈只有 `draw_dialogs` 一条绘制路径。
+
+细节见 [docs/CHANGE-CHECKLIST.md](docs/CHANGE-CHECKLIST.md)（含每个语义的唯一出处表与事故账本）。
+
 ## 版本号规则
 
 `X.Y.Z` 三段，含义固定：

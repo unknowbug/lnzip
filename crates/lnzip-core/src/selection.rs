@@ -128,7 +128,11 @@ mod tests {
 
     #[test]
     fn move_merges_directories() {
-        let base = std::env::temp_dir().join(format!("lnzip-mv-{}", std::process::id()));
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let base = std::env::temp_dir().join(format!("lnzip-mv-{}-{stamp}", std::process::id()));
         // 测试自己的临时目录：直接在 tmp 下，用系统调用清理（这不是产品代码路径）
         #[allow(clippy::disallowed_methods)]
         {

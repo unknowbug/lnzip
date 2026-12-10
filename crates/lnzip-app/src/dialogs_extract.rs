@@ -37,14 +37,19 @@ impl ExtractDialog {
     /// 主窗口内（用户已在程序里操作过）默认上次路径；右键（从文件管理器进来）
     /// 默认贴着这个档案自己的位置。
     pub fn build_for(archive: PathBuf, base: PathBuf) -> Self {
-        let stem = archive
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| "解压".into());
         // 默认目标 = 档案所在目录/<stem>，与 WinRAR 一致。
         // **不**按内容拍平：档案里存的是 `A269/…`，解到 `…/A269` 下就该得到
         // `…/A269/A269/…`（用户口径：那才是正确结构）。
-        let dest = base.join(&stem);
+        // 默认目标统一由 policy 决定（右键入口：档案所在目录/<档案名>，不看历史）
+        let dest = crate::policy::default_extract_dest(
+            crate::policy::EntryPoint::RightClickPanel,
+            &crate::policy::DestCtx {
+                archive: Some(&archive),
+                subject: None,
+                cwd: &base,
+                history: &[],
+            },
+        );
         let mut tree: Vec<(String, PathBuf)> = Vec::new();
         for (label, p) in [
             ("主目录", sys::home()),
@@ -92,26 +97,20 @@ impl ExtractDialog {
                 (p, Vec::new())
             }
         };
-        let stem = archive
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| "解压".into());
         // 在档案管理器中打开档案后点「解压」：默认目标 = **档案所在文件夹**，
         // 不再自动补一层 `<档案名>/`（用户口径）。未打开档案（对列表里的压缩文件
         // 解压）时仍用 `当前目录/<档案名>`。
-        // 默认目标：**上次用过的解压路径**（历史第一条）；没有历史时才回落到
-        // 「档案所在文件夹」（档案已打开）或「当前目录/<档案名>」。
-        let dest = match app.settings.extract_history.first() {
-            Some(h) => PathBuf::from(h),
-            None => match &app.archive {
-                Some(a) => a
-                    .path
-                    .parent()
-                    .map(|p| p.to_path_buf())
-                    .unwrap_or_else(|| app.cwd.clone()),
-                None => app.cwd.join(&stem),
+        // 默认目标统一由 policy 决定（唯一出处，勿在此自行计算）
+        let subject = app.selected_rows().first().map(|r| r.path.clone());
+        let dest = crate::policy::default_extract_dest(
+            crate::policy::EntryPoint::InAppDialog,
+            &crate::policy::DestCtx {
+                archive: app.archive.as_ref().map(|a| a.path.as_path()),
+                subject: subject.as_deref(),
+                cwd: &app.cwd,
+                history: &app.settings.extract_history,
             },
-        };
+        );
         let mut tree: Vec<(String, PathBuf)> = Vec::new();
         for (label, p) in [
             ("主目录", sys::home()),

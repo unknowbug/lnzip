@@ -1,3 +1,18 @@
+lnzip (1.5.2-1) unstable; urgency=medium
+
+  * 结构改造：把"同类 bug 反复出现在别的入口"这件事从靠记忆变成靠机器拦。
+    · 新增 `crates/lnzip-app/src/policy.rs`：所有「默认值/路径」决策的**唯一出处**，
+      `default_extract_dest(EntryPoint, DestCtx)` 用场景枚举匹配，
+      新增入口＝新增变体 → 编译期强制补规则；
+    · 三个解压入口（主窗口解压框 / 右键面板 / 解压到当前文件夹）全部改走它；
+    · 新增 `crates/lnzip-core/tests/architecture.rs`：强制
+      「默认目标只能由 policy 计算」「删除能力只能定义在 safe_fs」
+      「下拉列表只有 popup_list」「对话框只有一条绘制路径」；
+    · 新增 `scripts/audit.sh`：commit 前统一跑 测试 + clippy + 静态禁令；
+    · 新增 `docs/CHANGE-CHECKLIST.md`：每个语义的唯一出处表、必补端到端用例清单、事故账本。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Wed, 10 Dec 2026 12:30:00 +0800
+
 lnzip (1.5.1-1) unstable; urgency=medium
 
   * 修右键解压的默认路径：`--extract`（右键「Lnzip 解压」）默认值回到

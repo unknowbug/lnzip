@@ -70,7 +70,11 @@ mod tests {
 
     #[test]
     fn move_merges_and_keeps_existing() {
-        let base = std::env::temp_dir().join(format!("lnzip-mv-{}", std::process::id()));
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let base = std::env::temp_dir().join(format!("lnzip-mv-{}-{stamp}", std::process::id()));
         let src = base.join("src/Dir");
         let dst = base.join("dst/Dir");
         std::fs::create_dir_all(src.join("sub")).unwrap();
