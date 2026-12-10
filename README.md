@@ -2,10 +2,20 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.75%2B-orange.svg)](Cargo.toml)
-[![Tests](https://img.shields.io/badge/tests-68%20passing-brightgreen.svg)](crates)
+[![Tests](https://img.shields.io/badge/tests-82%20passing-brightgreen.svg)](crates)
 
 **WinRAR 界面 1:1 复刻的归档管理器**：Rust + 自绘 Win32 classic 控件，压缩内核完全委托系统 `7z`
 （`/usr/bin/7z`）子进程。程序本体不含任何压缩算法实现。
+
+## ⚠ 安全公告（务必先读）
+
+**v1.4.5 – v1.4.22 存在致命缺陷：普通解压会先递归删除你填写的解压目标目录，再往里解压。**
+这会不可逆地清空目标目录里已有的文件（实测发生过一次 1.1 TB 数据的损失）。
+
+* 这些版本**已全部从 Releases 下架**，请勿从任何渠道使用旧版本；
+* **1.5.0 起产品不再包含任何删除能力**：没有删除按钮/菜单/快捷键，
+  解压只写不删（冲突最多覆盖写入），并有静态闸门测试防止该能力回流；
+* 如果你曾在 1.4.5 – 1.4.22 上解压过并把某个目录填成目标，**请先检查该目录内容**。
 
 ![主窗口](docs/screenshots/main.png)
 

@@ -1,3 +1,19 @@
+lnzip (1.5.0-1) unstable; urgency=high
+
+  * ⚠ 安全公告：v1.4.5 – v1.4.22 存在致命缺陷——普通解压会**先递归删除用户
+    填写的解压目标目录**再解压，可造成不可逆的大面积文件丢失。相关旧版本
+    已全部从 Releases 下架；本版本为唯一安全版本。
+  * 移除产品的全部删除能力（压缩/解压不需要删除用户数据）：
+    工具栏/右键菜单「删除」、Delete 快捷键、TaskKind::Delete 及其实现、
+    「压缩后删除源文件」选项、冲突时删除挡路文件，全部移除。
+  * 「冲突替换」只做覆盖写入（7z -aoa）；文件压到已存在目录时跳过并提示。
+  * 解压「选中条目提根」改为就地解压 + 重命名，不再使用暂存目录、不做删除。
+  * `safe_fs` 仅保留 `move_into` 与 `remove_own_temp`（只删 $TMPDIR/lnzip-* 临时文件）。
+  * 闸门测试：产品代码出现 remove_dir_all/remove_file 等调用即测试失败。
+  * CI 发布改为手动 workflow_dispatch，推/重跑旧 tag 不再产出可下载包。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Wed, 10 Dec 2026 10:00:00 +0800
+
 lnzip (1.4.23-1) unstable; urgency=high
 
   * 产品里**移除全部删除能力**（压缩/解压本来就不需要删除用户数据）：
