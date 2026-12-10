@@ -51,6 +51,9 @@ bash scripts/audit.sh      # 测试 + clippy + 静态禁令，全绿才允许 co
 3. Release 说明必须写清"本版是否含删除类缺陷"，让人一眼判断能不能用。
 4. `Latest` 指向最新安全版本；旧的安全版本保留 deb。
 5. CI 只在手动 `workflow_dispatch` 填 tag 时构建并挂 deb，推 tag 不自动产出包（避免旧版本被重新上架）。
+6. **改完只做「本机构建 + `sudo dpkg -i`」，等主人试用并说 OK 之后才允许推送**
+   —— 已用 `.git/hooks/pre-push` 机器强制：没有 `LNZIP_RELEASE_OK=1` 的 push 一律拒绝；
+   推送/发版只有一个入口：`LNZIP_RELEASE_OK=1 bash scripts/release.sh [tag]`。
 
 ## 五、事故账本（进了就不要忘）
 
