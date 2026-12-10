@@ -431,3 +431,82 @@ void lz_close(void *h) {
 }
 
 }  // extern "C"
+
+// ---------------------------------------------------------------------------
+// 口令探测：testMode 解压单个条目，数据全部丢弃，不碰文件系统。
+// ---------------------------------------------------------------------------
+class DiscardStream Z7_final : public IOutStream, public CMyUnknownImp {
+  Z7_IFACES_IMP_UNK_2(ISequentialOutStream, IOutStream)
+ public:
+  DiscardStream() {}
+};
+
+Z7_COM7F_IMF(DiscardStream::SetSize(UInt64)) { return S_OK; }
+Z7_COM7F_IMF(DiscardStream::Seek(Int64, UInt32, UInt64 *newPos)) {
+  if (newPos) *newPos = 0;
+  return S_OK;
+}
+Z7_COM7F_IMF(DiscardStream::Write(const void *, UInt32 size, UInt32 *processed)) {
+  if (processed) *processed = size;
+  return S_OK;
+}
+
+class TestCb Z7_final : public IArchiveExtractCallback,
+                        public ICryptoGetTextPassword,
+                        public CMyUnknownImp {
+  Z7_IFACES_IMP_UNK_2(IArchiveExtractCallback, ICryptoGetTextPassword)
+  Z7_IFACE_COM7_IMP(IProgress)
+ public:
+  bool has_pw = false;
+  UString pw;
+  int first_error = 0;
+  TestCb() {}
+};
+
+Z7_COM7F_IMF(TestCb::SetTotal(UInt64)) { return S_OK; }
+Z7_COM7F_IMF(TestCb::SetCompleted(const UInt64 *)) { return S_OK; }
+Z7_COM7F_IMF(TestCb::GetStream(UInt32, ISequentialOutStream **outStream, Int32 askExtractMode)) {
+  *outStream = nullptr;
+  if (askExtractMode != NArchive::NExtract::NAskMode::kExtract) return S_OK;
+  DiscardStream *ds = new DiscardStream();
+  CMyComPtr<ISequentialOutStream> st(ds);
+  *outStream = st.Detach();
+  return S_OK;
+}
+Z7_COM7F_IMF(TestCb::PrepareOperation(Int32)) { return S_OK; }
+Z7_COM7F_IMF(TestCb::SetOperationResult(Int32 r)) {
+  if (r != NArchive::NExtract::NOperationResult::kOK && first_error == 0) first_error = (int)r;
+  return S_OK;
+}
+Z7_COM7F_IMF(TestCb::CryptoGetTextPassword(BSTR *password)) {
+  if (!has_pw) return E_ABORT;   // 没口令：让 7-Zip 立刻停下，别落盘
+  *password = SysAllocString(pw);
+  return *password ? S_OK : E_OUTOFMEMORY;
+}
+
+// 返回：0 = 口令可用（或不需要）；1 = 需要口令；2 = 其他错误
+extern "C" int lz_test_one(void *h, unsigned index, const char *password, char *err, int err_cap) {
+  auto *hd = (Handle *)h;
+  if (err && err_cap > 0) err[0] = 0;
+  if (!hd || index >= hd->items.size()) return 2;
+  TestCb *cb = new TestCb();
+  CMyComPtr<IArchiveExtractCallback> ec(cb);
+  if (password && *password) {
+    cb->has_pw = true;
+    cb->pw = UString(password);   // 与 lz_open / lz_extract 一致
+  }
+  UInt32 idx = index;
+  HRESULT hr = hd->archive->Extract(&idx, 1, 1 /* testMode */, ec);
+  const int first_error = cb->first_error;
+  const bool had_pw = cb->has_pw;
+  ec.Release();
+  if (hr != S_OK) {
+    if (hr == E_ABORT) return 1;
+    if (err && err_cap > 0) snprintf(err, err_cap, "hr=%08x", (unsigned)hr);
+    return 2;
+  }
+  if (first_error == NArchive::NExtract::NOperationResult::kWrongPassword) return 1;
+  if (first_error == NArchive::NExtract::NOperationResult::kDataError && !had_pw) return 1;
+  if (first_error != 0) return 2;
+  return 0;
+}

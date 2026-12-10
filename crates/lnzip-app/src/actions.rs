@@ -576,6 +576,9 @@ impl App {
             self.settings.save(&cfg);
         }
 
+        if std::env::var_os("LNZIP_DEBUG").is_some() {
+            eprintln!("[extract] names={:?}", names);
+        }
         // 记住完整范围：口令错误重试时不能退化成「整档全量解压」
         self.pending_extract = Some(PendingExtract {
             archive: archive.clone(),
@@ -630,6 +633,13 @@ impl App {
             move |_seven: SevenZip, cancel: Arc<AtomicBool>, tx: Sender<TaskEvent>| {
                 let ptx = tx.clone();
                 let total_b = total_bytes.max(1);
+                // 口令前置校验：加密档案在**没验过口令前一律不落盘**。
+                // 否则目录条目会被先建出来（目录不需要数据，7-Zip 直接给 kOK），
+                // 用户看到的就是「还没输密码，目标盘已经多了一堆目录」。
+                if let Ok(false) = lnzip_core::sdk::verify_password(&archive2, pw2.as_deref()) {
+                    let _ = tx.send(TaskEvent::Done(Err("需要密码（口令错误或未提供）".to_string())));
+                    return;
+                }
                 let plan = lnzip_core::sdk::Plan {
                     archive: &archive2,
                     selection: &names2,

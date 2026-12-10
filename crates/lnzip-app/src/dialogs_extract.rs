@@ -89,6 +89,9 @@ impl ExtractDialog {
                     .filter_map(|&i| app.rows.get(i))
                     .map(|r| r.entry.clone())
                     .collect();
+                if std::env::var_os("LNZIP_DEBUG").is_some() {
+                    eprintln!("[dlg-extract] sel={:?}", sel);
+                }
                 (a.path.clone(), sel)
             }
             None => {

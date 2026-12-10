@@ -20,6 +20,7 @@ type FnItemSize = unsafe extern "C" fn(*mut c_void, u32) -> u64;
 type FnItemSymlink = unsafe extern "C" fn(*mut c_void, u32, *mut c_char, i32) -> i32;
 type FnItemU64 = unsafe extern "C" fn(*mut c_void, u32) -> u64;
 type FnItemU32 = unsafe extern "C" fn(*mut c_void, u32) -> u32;
+type FnTestOne = unsafe extern "C" fn(*mut c_void, u32, *const c_char, *mut c_char, i32) -> i32;
 type PickPath = unsafe extern "C" fn(*mut c_void, u32) -> *mut c_char;
 type OnData = unsafe extern "C" fn(*mut c_void, u32, *const c_void, u32) -> u32;
 type OnDone = unsafe extern "C" fn(*mut c_void, u32);
@@ -51,6 +52,7 @@ struct Api {
     item_packsize: FnItemU64,
     item_attrib: FnItemU32,
     item_posix: FnItemU32,
+    test_one: FnTestOne,
     extract: FnExtract,
     close: FnClose,
 }
@@ -122,6 +124,7 @@ fn api() -> Result<&'static Api, String> {
                 item_packsize: take!("lz_item_packsize", FnItemU64),
                 item_attrib: take!("lz_item_attrib", FnItemU32),
                 item_posix: take!("lz_item_posix_attrib", FnItemU32),
+                test_one: take!("lz_test_one", FnTestOne),
                 extract: take!("lz_extract", FnExtract),
                 close: take!("lz_close", FnClose),
             };
@@ -595,4 +598,34 @@ pub fn extract(plan: &Plan, progress: impl FnMut(u64) + 'static) -> Result<Repor
         });
     }
     Ok(ctx.report)
+}
+
+/// 试解一个条目验证口令（testMode，不写盘）。
+///
+/// 返回 `Ok(true)` = 口令可用或不需要口令；`Ok(false)` = 需要口令（含口令错误）。
+/// 这是"落盘前"的前置校验：加密档案没口令时，**任何目录都不该被创建**。
+pub fn verify_password(archive: &Path, password: Option<&str>) -> Result<bool, String> {
+    let entries = entries(archive, None)?;
+    let (h, a) = open_archive(archive, None)?;
+    let Some((idx, _)) = entries
+        .iter()
+        .enumerate()
+        .find(|(_, e)| !e.is_dir && e.size > 0 && e.symlink.is_none())
+    else {
+        return Ok(true); // 没有可试条目（空档案/纯目录）
+    };
+    let cpw = password
+        .filter(|p| !p.is_empty())
+        .and_then(|p| CString::new(p.as_bytes()).ok());
+    let mut err = [0i8; 512];
+    let rc = unsafe {
+        (a.test_one)(
+            h.0,
+            idx as u32,
+            cpw.as_ref().map(|c| c.as_ptr()).unwrap_or(std::ptr::null()),
+            err.as_mut_ptr() as *mut c_char,
+            err.len() as i32,
+        )
+    };
+    Ok(rc == 0)
 }

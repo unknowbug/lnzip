@@ -190,8 +190,10 @@ pub fn handle_title(ctx: &Context, full: Rect, kind: Kind, maximized: bool) -> T
     let active: bool = ctx.data(|d| d.get_temp(drag_id).unwrap_or(false));
     let mut action = TitleAction::None;
 
+    // 用 Middle：对话框（Foreground）与窗体标题栏重叠时，对话框优先接收拖动。
+    // 之前两者都是 Foreground，同层按 layer id 排序，重叠时会把拖动抢给窗体。
     let resp = egui::Area::new(id)
-        .order(egui::Order::Foreground)
+        .order(egui::Order::Middle)
         .fade_in(false)
         .fixed_pos(rect.min)
         .show(ctx, |ui| {
