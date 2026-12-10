@@ -708,6 +708,11 @@ impl App {
         if self.dialogs.is_empty() {
             return;
         }
+        if !self.compact {
+            // 非紧凑模式：每个对话框是独立的 OS 窗口（模块见 dlgwin.rs）
+            crate::dlgwin::show_all(self, ctx);
+            return;
+        }
         let full = self.window_rect;
         let n = self.dialogs.len();
         // 底部遮罩，让被覆盖的主窗口变暗（WinRAR 模态对话框不暗化，此处保持一致：不暗化）

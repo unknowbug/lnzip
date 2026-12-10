@@ -10,6 +10,7 @@ mod dialogs_add;
 mod dialogs_extract;
 mod dialogs_misc;
 mod dialogs_password;
+mod dlgwin;
 mod failure;
 mod menus;
 mod passwords;

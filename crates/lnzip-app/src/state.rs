@@ -587,6 +587,8 @@ pub struct App {
     pub path_input: String,
     /// 地址栏控件矩形（下拉弹层判断"点击是否落在控件上"用）
     pub path_combo_rect: egui::Rect,
+    /// 已经给系统窗口摆过位置的对话框代次（之后位置交给窗口管理器）
+    pub dlg_positioned: std::collections::BTreeSet<u32>,
     /// 当前帧开始时刻（帧耗时看门狗用）
     pub frame_started_at: std::cell::Cell<Option<std::time::Instant>>,
     /// 每个对话框实例的代次：用于让对话框内部的临时状态（例如下拉框展开标记）
@@ -657,6 +659,7 @@ impl App {
             cancel_requested_at: None,
             path_input: String::new(),
             path_combo_rect: egui::Rect::NOTHING,
+            dlg_positioned: std::collections::BTreeSet::new(),
             frame_started_at: std::cell::Cell::new(None),
             dialog_gen: 0,
             caption_font,
