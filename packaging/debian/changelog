@@ -1,3 +1,22 @@
+lnzip (2.0.0-1) unstable; urgency=medium
+
+  * **解压改为进程内实现（libarchive）**，不再调用 `7z` 子进程解压：
+    · 条目路径由程序改写 → 「选中目录作为解压根」只是字符串操作，
+      彻底删除"解到暂存目录 → 再搬上去"那套机器（不再产生空父目录、
+      不再有跨盘 rename、不再有 `-aoa` 顶掉文件的黑箱）；
+    · 冲突逐条目判定与执行：替换 / 跳过 / 自动重命名；
+      跳过硬按"只跳同名文件、新文件照常解出"实现；
+    · 防 zip-slip：条目名含 `..` 或以 `/` 开头一律跳过；
+    · libarchive 通过运行时 `dlopen("libarchive.so.13")` 使用，
+      不需要 libarchive-dev；deb 依赖新增 `libarchive13 | libarchive`；
+    · RAR（v6 方法）仍走 unrar 后端。
+  * 删除的代码：`promote_plan`/`PromotePlan`、缓存暂存目录、搬移与合并逻辑、
+    以及一批只为"搬移"存在的测试；解压路径上再无任何删除调用。
+  * 非 ASCII 文件名：进程内固定 locale 为 `C.UTF-8` 并用
+    `archive_entry_pathname_utf8`，日文/中文名可正常解出。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Wed, 10 Dec 2026 21:40:00 +0800
+
 lnzip (1.5.4-1) unstable; urgency=high
 
   * 修「解压到目标目录里莫名多出一个 <档案名>/ 空文件夹」：

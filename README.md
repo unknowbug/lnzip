@@ -5,7 +5,8 @@
 [![Tests](https://img.shields.io/badge/tests-82%20passing-brightgreen.svg)](crates)
 
 **WinRAR 界面 1:1 复刻的归档管理器**：Rust + 自绘 Win32 classic 控件，压缩内核完全委托系统 `7z`
-（`/usr/bin/7z`）子进程。程序本体不含任何压缩算法实现。
+（`/usr/bin/7z`）子进程**做压缩**；**解压走进程内 libarchive**（运行时 dlopen），
+条目路径由程序改写，因此"选中的目录作为解压根"不需要任何暂存与搬移。
 
 ## ⚠ 安全公告（务必先读）
 
