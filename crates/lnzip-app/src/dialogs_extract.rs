@@ -143,9 +143,18 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut ExtractDialog, rect: Rec
         // ---- 目标路径 ----
         let gb1 = Rect::from_min_size(pos2(body.left(), body.top()), vec2(body.width(), 150.0));
         w::groupbox(ui, gb1, "目标路径");
-        let e0 = Rect::from_min_size(pos2(gb1.left() + 10.0, gb1.top() + 14.0), vec2(gb1.width() - 78.0, 20.0));
+        let e0 = Rect::from_min_size(pos2(gb1.left() + 10.0, gb1.top() + 14.0), vec2(gb1.width() - 100.0, 20.0));
         w::edit(ui, e0, "extract-dest", &mut d.dest, Default::default());
-        let b0 = Rect::from_min_size(pos2(e0.right() + 4.0, e0.top()), vec2(58.0, 20.0));
+        // 历史下拉：复用已验证可用的 combo_box（自绘箭头，不依赖字体字形）
+        let arrow = Rect::from_min_size(pos2(e0.right(), e0.top()), vec2(20.0, 20.0));
+        let hist: Vec<String> = app.settings.extract_history.clone();
+        if !hist.is_empty() {
+            let cur = hist.iter().position(|h| h == &d.dest).unwrap_or(0);
+            if let Some(i) = w::combo_box_w(ui, arrow, "extract-hist", &hist, cur, true, Some(360.0)) {
+                d.dest = hist[i].clone();
+            }
+        }
+        let b0 = Rect::from_min_size(pos2(e0.right() + 24.0, e0.top()), vec2(58.0, 20.0));
         if w::button(ui, b0, "浏览…", true, false).clicked() {
             let start = PathBuf::from(&d.dest);
             let start = if start.is_dir() { start } else { sys::home() };

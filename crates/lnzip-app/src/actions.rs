@@ -12,6 +12,34 @@ use crate::menus::Act;
 use crate::state::{cmp_rows, AddPost, App, ArchiveView, Dialog, PendingExtract, PostAction, Row, Task, TaskEvent, TaskKind, ZipAction};
 use crate::sys;
 
+/// 「选中条目提根」的计划：工具解到 `stage`，成功后把这些 `roots` 从
+/// `stage/<anchor>` 搬到 `dest`。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PromotePlan {
+    pub stage: std::path::PathBuf,
+    pub dest: std::path::PathBuf,
+    pub anchor: String,
+    pub roots: Vec<String>,
+}
+
+/// 纯函数：给定目标目录与选中条目名，算出提根计划；未选中任何条目时返回 None。
+pub fn promote_plan(dest: &Path, names: &[String]) -> Option<PromotePlan> {
+    if names.is_empty() {
+        return None;
+    }
+    let anchor = lnzip_core::selection::anchor(names);
+    let roots = lnzip_core::selection::roots(names, &anchor);
+    if roots.is_empty() {
+        return None;
+    }
+    Some(PromotePlan {
+        stage: lnzip_core::selection::staging_dir(dest),
+        dest: dest.to_path_buf(),
+        anchor,
+        roots,
+    })
+}
+
 /// 解压后端。用枚举而不是 `Option<&str>`：之前重试分支传 `None`（=7z）
 /// 导致 RAR 在 7z/unrar 之间来回打转。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -291,86 +319,6 @@ impl App {
     // 解压 / 压缩 / 测试 / 删除
     // ---------------------------------------------------------------
 
-    /// 解压选中条目时的"提根"处理：解到暂存目录 → 搬到目标 → 清理。
-    ///
-    /// 只在 `names` 非空（用户选了具体条目）时启用；整档解压仍走原路径。
-    fn stage_and_promote(
-        &mut self,
-        archive: &Path,
-        dest: &Path,
-        names: &[String],
-        opts: &lnzip_core::seven::ExtractOptions,
-        _backend: Backend,
-    ) -> bool {
-        use lnzip_core::selection;
-        let anchor = selection::anchor(names);
-        let stage = selection::staging_dir(dest);
-        if std::env::var_os("LNZIP_DEBUG").is_some() {
-            eprintln!("[stage] names={names:?} anchor={anchor:?} dest={}", dest.display());
-        }
-        let _ = std::fs::remove_dir_all(&stage);
-        if std::fs::create_dir_all(&stage).is_err() {
-            return false;
-        }
-        // 同步解到暂存目录（选中条目通常很少，直接同步跑，省掉进度框的复杂度）
-        let res = if Self::pick_backend(archive) == Backend::Rar {
-            let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            lnzip_core::rarfallback::extract(
-                archive,
-                &stage,
-                names,
-                opts.password.as_deref(),
-                &cancel,
-                |_| {},
-            )
-        } else if let Some(seven) = self.seven.clone() {
-            let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            seven.extract(archive, &stage, names, opts, &cancel, |_| {})
-        } else {
-            Err(lnzip_core::seven::SevenError::NotFound)
-        };
-
-        let ok = match res {
-            Ok(code) if code <= 1 => {
-                let roots = selection::roots(names, &anchor);
-                let mut all = true;
-                if std::env::var_os("LNZIP_DEBUG").is_some() {
-                    eprintln!("[stage] roots={roots:?} stage_has={}", stage.exists());
-                }
-                for r in roots {
-                    let from = stage.join(anchor.trim_matches('/')).join(&r);
-                    let from = if anchor.is_empty() { stage.join(&r) } else { from };
-                    let to = dest.join(&r);
-                    if let Some(parent) = to.parent() {
-                        let _ = std::fs::create_dir_all(parent);
-                    }
-                    if std::env::var_os("LNZIP_DEBUG").is_some() {
-                        eprintln!("[stage] move {} -> {} (exists={})", from.display(), to.display(), from.exists());
-                    }
-                    if from.exists() {
-                        if selection::move_into(&from, &to).is_err() {
-                            all = false;
-                        }
-                    } else {
-                        all = false;
-                    }
-                }
-                all
-            }
-            _ => false,
-        };
-        let _ = std::fs::remove_dir_all(&stage);
-        if ok {
-            self.msg = "解压完成".to_string();
-            if let Some(d) = self.pending_extract.as_ref().map(|pe| pe.dest.clone()) {
-                if self.pending_extract.as_ref().map(|pe| pe.open_after).unwrap_or(false) {
-                    sys::open_with_system(&d);
-                }
-            }
-        }
-        ok
-    }
-
     pub fn spawn_extract(
         &mut self,
         archive: PathBuf,
@@ -403,16 +351,6 @@ impl App {
                         break;
                     }
                 }
-            }
-        }
-
-        // 选中具体条目时：以**选中项为根**解压（WinRAR 及主流压缩软件行为）。
-        // 做法是解到目标目录里的暂存子目录，再把去掉公共父级后的根搬上来；
-        // 失败就回落到普通解压，避免用户什么都拿不到。
-        if !names.is_empty() && self.task.is_none() {
-            let backend = Self::pick_backend(&archive);
-            if self.stage_and_promote(&archive, &dest, &names, &opts, backend) {
-                return;
             }
         }
 
@@ -605,6 +543,16 @@ impl App {
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default();
         let post = if open_after { PostAction::OpenDir(dest.clone()) } else { PostAction::RefreshList };
+        // 记住这次的目标目录（供解压框的下拉历史使用）
+        {
+            let d = dest.display().to_string();
+            self.settings.extract_history.retain(|x| x != &d);
+            self.settings.extract_history.insert(0, d);
+            self.settings.extract_history.truncate(10);
+            let cfg = crate::sys::config_path();
+            self.settings.save(&cfg);
+        }
+
         // 记住完整范围：口令错误重试时不能退化成「整档全量解压」
         self.pending_extract = Some(PendingExtract {
             archive: archive.clone(),
@@ -613,7 +561,17 @@ impl App {
             opts: opts.clone(),
             open_after,
         });
-        let dest2 = dest.clone();
+        // 选中条目时：工具解到目标内的暂存子目录，成功后在**后台线程**里把
+        // 去掉公共父级后的根搬上来（WinRAR 行为：选中项成为根）。
+        // 以前这段是同步跑的，大档案一点确定就卡死 UI。
+        let promote = promote_plan(&dest, &names);
+        let tool_dest = promote.as_ref().map(|p| p.stage.clone()).unwrap_or_else(|| dest.clone());
+        let _ = std::fs::remove_dir_all(&tool_dest);
+        if promote.is_some() {
+            let _ = std::fs::create_dir_all(&tool_dest);
+        }
+        let dest2 = tool_dest.clone();
+        let promote2 = promote.clone();
         let archive2 = archive.clone();
         self.spawn_task(
             TaskKind::Extract,
@@ -636,11 +594,44 @@ impl App {
                         let _ = cb_tx.send(TaskEvent::Log(l));
                     }
                 };
+                let promote_after = |code: Result<i32, String>| -> Result<i32, String> {
+                    if let Some(plan) = promote2.clone() {
+                        let (stage, final_dest, anchor, roots) =
+                            (plan.stage, plan.dest, plan.anchor, plan.roots);
+                        let ok = matches!(code, Ok(c) if c <= 1);
+                        if ok {
+                            let mut all = true;
+                            for r in roots {
+                                let from = stage.join(anchor.trim_matches('/')).join(&r);
+                                let to = final_dest.join(&r);
+                                if let Some(parent) = to.parent() {
+                                    let _ = std::fs::create_dir_all(parent);
+                                }
+                                if from.exists() {
+                                    if lnzip_core::selection::move_into(&from, &to).is_err() {
+                                        all = false;
+                                    }
+                                } else {
+                                    all = false;
+                                }
+                            }
+                            let _ = std::fs::remove_dir_all(&stage);
+                            if !all {
+                                return Err("解压完成，但部分条目没能搬到目标目录".to_string());
+                            }
+                        } else {
+                            let _ = std::fs::remove_dir_all(&stage);
+                        }
+                    }
+                    code
+                };
                 if use_unrar {
                     let r = lnzip_core::rarfallback::extract(
                         &archive2, &dest2, &names, opts.password.as_deref(), &cancel, run,
                     );
-                    let _ = tx.send(TaskEvent::Done(r.map_err(|e| e.to_string())));
+                    let _ = tx.send(TaskEvent::Done(
+                        promote_after(r.map_err(|e| e.to_string())),
+                    ));
                     return;
                 }
                 let r = seven.extract(&archive2, &dest2, &names, &opts, &cancel, |e| match e {
@@ -654,7 +645,9 @@ impl App {
                         let _ = cb_tx.send(TaskEvent::Log(l));
                     }
                 });
-                let _ = tx.send(TaskEvent::Done(r.map_err(|e| e.to_string())));
+                let _ = tx.send(TaskEvent::Done(
+                    promote_after(r.map_err(|e| e.to_string())),
+                ));
             },
         );
         if let Some(t) = &mut self.task {
@@ -1741,4 +1734,52 @@ fn free_space(dir: &Path) -> Option<u64> {
         .ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
     text.lines().nth(1).and_then(|l| l.trim().parse::<u64>().ok())
+}
+
+#[cfg(test)]
+mod promote_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn no_selection_means_no_promotion() {
+        assert!(promote_plan(&PathBuf::from("/tmp/out"), &[]).is_none());
+    }
+
+    #[test]
+    fn single_file_becomes_root() {
+        let names = vec!["src/A200/Deeper/g.txt".to_string()];
+        let p = promote_plan(&PathBuf::from("/tmp/out"), &names).unwrap();
+        assert_eq!(p.anchor, "src/A200/Deeper");
+        assert_eq!(p.roots, vec!["g.txt".to_string()]);
+        assert!(p.stage.starts_with("/tmp/out"));
+        assert_eq!(p.dest, PathBuf::from("/tmp/out"));
+    }
+
+    #[test]
+    fn folder_selection_becomes_root() {
+        let names = vec!["src/A200/Deeper/Dir/".to_string()];
+        let p = promote_plan(&PathBuf::from("/tmp/out"), &names).unwrap();
+        assert_eq!(p.anchor, "src/A200/Deeper");
+        assert_eq!(p.roots, vec!["Dir".to_string()]);
+    }
+
+    #[test]
+    fn mixed_selection_uses_common_parent() {
+        let names = vec![
+            "src/A/x.txt".to_string(),
+            "src/B/y.txt".to_string(),
+        ];
+        let p = promote_plan(&PathBuf::from("/out"), &names).unwrap();
+        assert_eq!(p.anchor, "src");
+        assert_eq!(p.roots, vec!["A".to_string(), "B".to_string()]);
+    }
+
+    #[test]
+    fn top_level_selection_has_empty_anchor() {
+        let names = vec!["top.txt".to_string()];
+        let p = promote_plan(&PathBuf::from("/out"), &names).unwrap();
+        assert_eq!(p.anchor, "");
+        assert_eq!(p.roots, vec!["top.txt".to_string()]);
+    }
 }

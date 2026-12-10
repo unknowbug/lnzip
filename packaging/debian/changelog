@@ -1,3 +1,14 @@
+lnzip (1.4.6-1) UNRELEASED; urgency=medium
+
+  * 修「输入密码点确定后卡死」：选中条目解压的"提根"原来是**在 UI 线程同步解压**，
+    大档案（2.5 GB+）一点确定就整界面冻结。现在提根改到后台任务线程里做：
+    工具先解到目标内的暂存子目录，成功后再搬到目标并清理暂存。
+  * 解压对话框的目标路径加**历史下拉**（WinRAR 同款）：记住最近 10 个解压目标
+    （`[Settings] extract_hist=`），点输入框右侧小箭头选择；列表宽度独立于按钮，
+    长路径可读。复用 `combo_box` 的弹出列表，新增 `combo_box_w` 支持自定义宽度。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Tue, 09 Dec 2026 18:20:00 +0800
+
 lnzip (1.4.5-1) UNRELEASED; urgency=medium
 
   * 选中条目解压时**以选中项为根**（WinRAR 及主流压缩软件行为）：

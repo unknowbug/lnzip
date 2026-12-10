@@ -429,6 +429,11 @@ impl Settings {
                 "extract_flat" => s.extract_flat = v != "0",
                 "extract_overwrite" => s.extract_overwrite = v.parse().unwrap_or(0),
                 "pos_set" => s.pos_set = v != "0",
+                "extract_hist" => {
+                    if !v.is_empty() && !s.extract_history.iter().any(|x| x == v) {
+                        s.extract_history.push(v.to_string());
+                    }
+                }
                 "pos_compact_set" => s.pos_compact_set = v != "0",
                 "pos_compact" => {
                     let mut it = v.split(',');
@@ -520,6 +525,9 @@ impl Settings {
         out.push_str(&format!("extract_overwrite={}\n", self.extract_overwrite));
         out.push_str(&format!("pos={:.0},{:.0}\n", self.pos[0], self.pos[1]));
         out.push_str(&format!("pos_set={}\n", self.pos_set as u8));
+        for h in self.extract_history.iter().take(10) {
+            out.push_str(&format!("extract_hist={h}\n"));
+        }
         out.push_str(&format!("pos_compact={:.0},{:.0}\n", self.pos_compact[0], self.pos_compact[1]));
         out.push_str(&format!("pos_compact_set={}\n", self.pos_compact_set as u8));
         out.push_str(&format!("add_format={}\n", self.add_format));

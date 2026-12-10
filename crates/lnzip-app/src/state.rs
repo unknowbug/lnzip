@@ -398,6 +398,8 @@ pub struct Settings {
     pub add_delete_after: bool,
     pub add_test_after: bool,
     pub add_recurse: bool,
+    /// 解压目标历史（下拉框用，最多 10 条，最新在前）
+    pub extract_history: Vec<String>,
     pub add_store_paths: bool,
 }
 
@@ -435,6 +437,7 @@ impl Default for Settings {
             add_delete_after: false,
             add_test_after: false,
             add_recurse: true,
+            extract_history: Vec::new(),
             add_store_paths: false,
         }
     }

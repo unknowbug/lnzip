@@ -250,6 +250,19 @@ pub fn combo_box(
     current: usize,
     enabled: bool,
 ) -> Option<usize> {
+    combo_box_w(ui, rect, id_salt, items, current, enabled, None)
+}
+
+/// 同 `combo_box`，但可以指定弹出列表宽度（窄箭头按钮旁挂宽列表时用）。
+pub fn combo_box_w(
+    ui: &mut Ui,
+    rect: Rect,
+    id_salt: &str,
+    items: &[String],
+    current: usize,
+    enabled: bool,
+    popup_w: Option<f32>,
+) -> Option<usize> {
     let id = ui.make_persistent_id(("combo_box", id_salt, rect.left() as i32, rect.top() as i32));
     let mut open: bool = ui.data(|d| d.get_temp(id).unwrap_or(false));
     let shown = items.get(current).map(|s| s.as_str()).unwrap_or("");
@@ -267,7 +280,7 @@ pub fn combo_box(
         let max_h = item_h * items.len().min(12) as f32 + 4.0;
         let panel = Rect::from_min_size(
             pos2(rect.left(), rect.bottom() + 1.0),
-            vec2(rect.width().max(rect.width()), max_h),
+            vec2(popup_w.unwrap_or(rect.width()), max_h),
         );
         let hot = ui.input(|i| i.pointer.hover_pos()).and_then(|hp| {
             if !panel.contains(hp) {
