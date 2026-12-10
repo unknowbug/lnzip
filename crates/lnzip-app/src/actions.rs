@@ -314,11 +314,7 @@ impl App {
                 }
             } else {
                 for c in cands {
-                    let ok = self
-                        .seven
-                        .clone()
-                        .map(|seven| seven.list(&archive, Some(&c)).is_ok())
-                        .unwrap_or(false);
+                    let ok = lnzip_core::sdk::entries(&archive, Some(&c)).is_ok();
                     if ok {
                         opts.password = Some(c);
                         break;
@@ -479,16 +475,14 @@ impl App {
         // 只有非 RAR 才用「列目录成功」当作口令正确的依据——RAR 头部常常不加密，
         // 列目录成功不代表口令对，口令交给解压自身判断。
         let mut pw_ok = is_rar;
-        if let Some(seven) = self.seven.clone() {
-            match seven.list(archive, opts.password.as_deref()) {
-                Ok(l) => {
-                    listed = l.entries.iter().map(|e| (e.name.clone(), e.is_dir)).collect();
-                    pw_ok = true;
-                }
-                Err(e) => {
-                    if !is_rar && looks_like_password_error(&e.to_string()) {
-                        pw_ok = false;
-                    }
+        match lnzip_core::sdk::entries(archive, opts.password.as_deref()) {
+            Ok(v) => {
+                listed = v.into_iter().map(|e| (e.path, e.is_dir)).collect();
+                pw_ok = true;
+            }
+            Err(e) => {
+                if !is_rar && looks_like_password_error(&e) {
+                    pw_ok = false;
                 }
             }
         }
