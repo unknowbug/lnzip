@@ -743,7 +743,9 @@ impl App {
                     (
                         i.pointer.primary_pressed(),
                         i.pointer.primary_down(),
-                        i.pointer.interact_pos(),
+                        // interact_pos() 在某些帧返回 None（指针在窗口外/合成器中间态），
+                        // 用 latest_pos() 兜底，否则那一帧对话框停在原地、下一帧再跳 → 看起来在闪。
+                        i.pointer.interact_pos().or_else(|| i.pointer.latest_pos()),
                     )
                 });
                 let active: bool = ctx.data(|d| d.get_temp(active_id).unwrap_or(false));
@@ -767,6 +769,7 @@ impl App {
                         }
                     }
                 } else if active {
+                    ctx.request_repaint();
                     let st = ctx
                         .data(|d| d.get_temp::<egui::Pos2>(pointer0_id))
                         .zip(ctx.data(|d| d.get_temp::<egui::Vec2>(offset0_id)));
@@ -783,10 +786,11 @@ impl App {
                         );
                         if std::env::var_os("LNZIP_DEBUG").is_some() {
                             eprintln!(
-                                "[dlg-drag] gen={} ptr=({:.0},{:.0}) want=({:.0},{:.0}) clamped=({:.0},{:.0})",
-                                self.dialog_gen, p.x, p.y, want.x, want.y, clamped.x, clamped.y
+                                "[dlg-drag] gen={} ptr=({:.0},{:.0}) off=({:.0},{:.0})",
+                                self.dialog_gen, p.x, p.y, clamped.x, clamped.y
                             );
                         }
+                        let clamped = egui::Vec2::new(clamped.x.round(), clamped.y.round());
                         crate::dialogs::set_dlg_offset(ctx, clamped);
                     }
                 }
@@ -799,9 +803,17 @@ impl App {
                 egui::Vec2::ZERO
             };
             let pos = pos2(base.x + drag_off.x, base.y + drag_off.y);
+            // 取整到整数像素：小数位置会让每帧的文字/边框抗锯齿都不一样，
+            // 看上去就是"文字在闪"，而截屏每一帧都正常（用户实测：截屏抓不到）。
             let clamped = pos2(
-                pos.x.clamp(full.left(), (full.right() - size.x).max(full.left())),
-                pos.y.clamp(full.top(), (full.bottom() - size.y).max(full.top())),
+                pos
+                    .x
+                    .clamp(full.left(), (full.right() - size.x).max(full.left()))
+                    .round(),
+                pos
+                    .y
+                    .clamp(full.top(), (full.bottom() - size.y).max(full.top()))
+                    .round(),
             );
             let rect = Rect::from_min_size(clamped, size);
 
