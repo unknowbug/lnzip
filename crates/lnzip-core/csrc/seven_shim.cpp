@@ -281,6 +281,17 @@ void *lz_open(const char *path, const char *password, char *err, int err_cap) {
     HRESULT hs = h->archive->GetProperty(i, kpidSize, &p);
     if (d2) { fprintf(stderr, "hr=0x%08x vt=%u\n", (unsigned)hs, (unsigned)p.vt); fflush(stderr); }
     if (hs == S_OK && p.vt == VT_UI8) it.size = p.uhVal.QuadPart;
+    // 元数据：时间 / CRC / 压缩后大小 / 属性（列表显示用）
+    p.Clear();
+    if (h->archive->GetProperty(i, kpidMTime, &p) == S_OK && p.vt == VT_FILETIME)
+      it.mtime = ((UInt64)p.filetime.dwHighDateTime << 32) | p.filetime.dwLowDateTime;
+    p.Clear();
+    if (h->archive->GetProperty(i, kpidCRC, &p) == S_OK && p.vt == VT_UI4) it.crc = p.ulVal;
+    p.Clear();
+    if (h->archive->GetProperty(i, kpidPackSize, &p) == S_OK && p.vt == VT_UI8)
+      it.pack_size = p.uhVal.QuadPart;
+    p.Clear();
+    if (h->archive->GetProperty(i, kpidAttrib, &p) == S_OK && p.vt == VT_UI4) it.attrib = p.ulVal;
     if (d2) { fprintf(stderr, "  clear..."); fflush(stderr); }
     p.Clear();
     if (d2) { fprintf(stderr, "ok\n"); fflush(stderr); }
