@@ -158,33 +158,59 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut ExtractDialog, rect: Rec
             // 左右各留 10 的组内边距，再让出箭头 20 + 间隙 4 + 浏览 58
             vec2(gb1.width() - 20.0 - 20.0 - 4.0 - 58.0, 20.0),
         );
-        w::edit(ui, e0, "extract-dest", &mut d.dest, Default::default());
-        // 历史下拉：复用已验证可用的 combo_box（自绘箭头，不依赖字体字形）
-        let arrow = Rect::from_min_size(pos2(e0.right(), e0.top()), vec2(20.0, 20.0));
         let hist: Vec<String> = app.settings.extract_history.clone();
-        // 焦点在路径框时，滚轮切换历史（向上=更早，向下=更新）
-        if !hist.is_empty()
-            && ui.rect_contains_pointer(e0)
-            && ui.input(|i| i.pointer.hover_pos()).is_some()
-        {
-            let dy = ui.input(|i| i.smooth_scroll_delta.y);
-            if dy.abs() > 1.0 {
-                let cur = hist.iter().position(|h| h == &d.dest);
-                let next = match cur {
-                    None => 0,
-                    Some(i) => {
-                        if dy > 0.0 {
-                            // 向上滚：回到更新的一条（列表里往上）
-                            i.saturating_sub(1)
-                        } else {
-                            // 向下滚：往列表里更早的一条走
-                            (i + 1).min(hist.len() - 1)
+        let edit_id = ui.make_persistent_id(("clsedit", "extract-dest"));
+        let focused = ui.memory(|m| m.has_focus(edit_id));
+
+        // 历史切换：滚轮与上下方向键行为一致（都走这一条路径）。
+        // 注意用 raw_scroll_delta：smooth_scroll_delta 会在多帧里衰减，
+        // 一格滚轮会被当成好几次，结果只能在前两条之间跳（用户实测 1↔3）。
+        let mut step: i32 = 0;
+        if !hist.is_empty() {
+            if ui.rect_contains_pointer(e0) {
+                // 直接从原始事件里数滚轮：一格只走一步，且把事件吃掉，
+                // 免得同帧被别处再消费一次（smooth_scroll_delta 会跨帧衰减，
+                // 一格会被算成好几次 —— 用户实测只能在第 1、3 条之间跳）。
+                let mut wheel = 0.0f32;
+                ui.input(|i| {
+                    for e in &i.raw.events {
+                        if let egui::Event::MouseWheel { delta, .. } = e {
+                            wheel += delta.y;
                         }
                     }
+                });
+                if wheel.abs() > 0.0 {
+                    step = if wheel > 0.0 { -1 } else { 1 };
+                    ui.input_mut(|i| {
+                        i.raw.events.retain(|e| !matches!(e, egui::Event::MouseWheel { .. }));
+                    });
+                }
+            }
+            if focused {
+                // 方向键同样切历史，并把事件从文本编辑里取走（否则会移光标）
+                let up = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp));
+                let down =
+                    ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown));
+                if up {
+                    step = -1;
+                } else if down {
+                    step = 1;
+                }
+            }
+            if step != 0 {
+                let cur = hist.iter().position(|h| h == &d.dest);
+                let next = match (cur, step) {
+                    (None, s) if s > 0 => 0,
+                    (None, _) => hist.len() - 1,
+                    (Some(i), s) if s > 0 => (i + 1).min(hist.len() - 1),
+                    (Some(i), _) => i.saturating_sub(1),
                 };
                 d.dest = hist[next].clone();
             }
         }
+
+        w::edit(ui, e0, "extract-dest", &mut d.dest, Default::default());
+        let arrow = Rect::from_min_size(pos2(e0.right(), e0.top()), vec2(20.0, 20.0));
         if !hist.is_empty() {
             let cur = hist.iter().position(|h| h == &d.dest).unwrap_or(0);
             // 列表对齐输入框左边界、宽度覆盖整行（输入框 + 箭头），与 WinRAR 一致
