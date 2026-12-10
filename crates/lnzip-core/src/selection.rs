@@ -86,9 +86,13 @@ pub fn move_into(src: &Path, dst: &Path) -> std::io::Result<()> {
         let _ = std::fs::remove_dir(src);
         return Ok(());
     }
-    // 同名文件：直接替换
+    // 文件压到同名目录上：**不删目录**，直接报错让上层提示冲突。
+    // （曾经这里 remove_dir_all(dst)，会把目标里已有目录整棵删掉。）
     if dst.is_dir() {
-        let _ = std::fs::remove_dir_all(dst);
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "目标是目录，拒绝用文件覆盖",
+        ));
     }
     std::fs::rename(src, dst).or_else(|_| {
         std::fs::copy(src, dst)?;

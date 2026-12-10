@@ -1,3 +1,16 @@
+lnzip (1.4.21-1) unstable; urgency=high
+
+  * **严重修复：普通解压会先删光解压目标目录。**
+    `spawn_extract_with` 里为了给「选中条目提根」准备暂存目录，写成了
+    `let _ = std::fs::remove_dir_all(&tool_dest);`，而未选中条目时
+    `tool_dest == dest` —— 于是每次解压都会先递归删除用户填写的目标目录。
+    现在只在**确有提根计划**时清理 `.lnzip-stage-<pid>` 子目录，
+    并对 `dest` 加 `debug_assert`。回归测试：`staging_never_equals_dest_without_selection`。
+  * `selection::move_into`：文件压到同名**目录**上时不再 `remove_dir_all` 该目录，
+    改为返回错误（拒绝用文件覆盖目录）。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Wed, 10 Dec 2026 05:30:00 +0800
+
 lnzip (1.4.20-1) unstable; urgency=medium
 
   * 解压目标历史切换修好：

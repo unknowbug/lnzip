@@ -565,11 +565,18 @@ impl App {
         // 去掉公共父级后的根搬上来（WinRAR 行为：选中项成为根）。
         // 以前这段是同步跑的，大档案一点确定就卡死 UI。
         let promote = promote_plan(&dest, &names);
-        let tool_dest = promote.as_ref().map(|p| p.stage.clone()).unwrap_or_else(|| dest.clone());
-        let _ = std::fs::remove_dir_all(&tool_dest);
-        if promote.is_some() {
-            let _ = std::fs::create_dir_all(&tool_dest);
-        }
+        // 只有"选中条目提根"时才用暂存子目录，并且**只能清理暂存子目录本身**。
+        // 之前这里写成 `remove_dir_all(tool_dest)`，而没有选中时 tool_dest 就是
+        // 用户填的解压目标 —— 等于每次普通解压先把目标目录整个删掉（事故根因）。
+        let tool_dest = match &promote {
+            Some(plan) => {
+                debug_assert_ne!(plan.stage, dest, "暂存目录不能等于解压目标");
+                let _ = std::fs::remove_dir_all(&plan.stage);
+                let _ = std::fs::create_dir_all(&plan.stage);
+                plan.stage.clone()
+            }
+            None => dest.clone(),
+        };
         let dest2 = tool_dest.clone();
         let promote2 = promote.clone();
         let archive2 = archive.clone();
@@ -1791,5 +1798,21 @@ mod promote_tests {
         let p = promote_plan(&PathBuf::from("/out"), &names).unwrap();
         assert_eq!(p.anchor, "");
         assert_eq!(p.roots, vec!["top.txt".to_string()]);
+    }
+
+    /// 事故回归：没有选中条目时，绝对不能把解压目标当成"暂存目录"清理。
+    #[test]
+    fn staging_never_equals_dest_without_selection() {
+        let dest = PathBuf::from("/media/Black/Data-NVMe/SmallGames");
+        assert!(
+            promote_plan(&dest, &[]).is_none(),
+            "未选中条目时不应生成提根计划"
+        );
+        // 选中条目时暂存目录必须是 dest 下的隐藏子目录，绝不等于 dest 本身
+        let names = vec!["08/file.bin".to_string()];
+        let plan = promote_plan(&dest, &names).expect("应生成提根计划");
+        assert_ne!(plan.stage, dest, "暂存目录不能等于解压目标");
+        assert!(plan.stage.starts_with(&dest));
+        assert!(plan.stage.file_name().unwrap().to_string_lossy().starts_with(".lnzip-stage-"));
     }
 }
