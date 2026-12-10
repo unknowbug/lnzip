@@ -22,3 +22,6 @@ vendor/
 /knowledge/
 /.investigations/
 /.artifacts/
+
+# 审查往返记录：过程文件，不进库
+/reviews/
