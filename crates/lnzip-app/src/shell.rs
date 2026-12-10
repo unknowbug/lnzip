@@ -32,6 +32,10 @@ impl eframe::App for App {
         ctx.request_repaint_after(std::time::Duration::from_millis(800));
         let full = ui.max_rect();
         self.window_rect = full;
+        // 窗口管理器最大化/还原时同步我们的标记（双击标题栏、WM 快捷键都走这条）
+        if let Some(m) = ctx.input(|i| i.viewport().maximized) {
+            self.maximized = m;
+        }
 
         // 窗口背景（曾经因为一次误删导致整窗黑底）
         ui.painter()
@@ -743,8 +747,11 @@ impl App {
                     pos2(full.left(), full.top() + lnzip_ui::theme::TITLEBAR_H),
                     full.max,
                 );
+                // 挡住主界面：用 Middle，**必须低于对话框的 Foreground**。
+                // 之前两者都是 Foreground，而 egui 同层内按 layer id 排序（不是创建顺序），
+                // 于是遮挡层有时盖在对话框上面 —— 表现为"对话框点不动"（实测于最大化窗口）。
                 egui::Area::new(egui::Id::unique("dlg_blocker"))
-                    .order(egui::Order::Foreground)
+                    .order(egui::Order::Middle)
                     .fade_in(false)
                     .fixed_pos(block.min)
                     .show(ctx, |ui| {

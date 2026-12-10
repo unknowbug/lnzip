@@ -93,6 +93,10 @@ pub fn apply_pending(ctx: &Context, app: &App) {
 
 /// 记住当前位置（节流落盘，SIGTERM 杀掉也能留下）。
 pub fn track_position(app: &mut App, ctx: &Context) {
+    // 最大化/最小化时不记录几何：否则下次启动会用最大化尺寸当普通窗口尺寸
+    if ctx.input(|i| i.viewport().maximized).unwrap_or(false) {
+        return;
+    }
     let Some(r) = ctx.input(|i| i.viewport().outer_rect) else {
         return;
     };
@@ -154,6 +158,12 @@ pub fn handle_title(ctx: &Context, full: Rect, kind: Kind, maximized: bool) -> T
 
     // 屏幕绝对坐标：拖动必须用它。用"窗口位置 + 窗口内坐标"会形成正反馈
     // （窗口一动，窗口内坐标就朝反方向跳），实测指针走 50px 窗口跑 200px。
+    // 最大化状态必须以**视口**为准：窗口管理器最大化时（双击标题栏/WM 快捷键），
+    // 我们的布尔量不会变，于是标题栏按下会去手动拖动，每帧发 OuterPosition
+    // 和 WM 对打 —— 表现就是"最大化后整个界面点不动"（用户实测）。
+    let maximized = ctx
+        .input(|i| i.viewport().maximized)
+        .unwrap_or(maximized);
     let (pressed, down, released, ptr_local, focused, now) = ctx.input(|i| {
         (
             i.pointer.primary_pressed(),
