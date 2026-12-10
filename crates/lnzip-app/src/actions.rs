@@ -509,34 +509,22 @@ impl App {
         archive: &Path,
         dest: &Path,
         _names: &[String],
-        opts: &ExtractOptions,
+        _opts: &ExtractOptions,
     ) -> Option<(PathBuf, Vec<(String, bool)>)> {
         let mut listed: Vec<(String, bool)> = Vec::new();
         // ① 口令
-        let is_rar = lnzip_core::rarfallback::looks_like_rar(archive);
         // 条目表：所有格式都取（7z 能列 RAR，只是解不了 RAR5 v6 的数据）。
         // 只有非 RAR 才用「列目录成功」当作口令正确的依据——RAR 头部常常不加密，
         // 列目录成功不代表口令对，口令交给解压自身判断。
-        let mut pw_ok = is_rar;
-        // 已打开的档案直接复用内存里的条目表（UI 线程上不再同步解析大档案）
-        if let Some(ar) = self.archive.as_ref().filter(|a| a.path == archive) {
+        // 已打开的档案直接复用内存里的条目表（UI 线程零 I/O）。
+        // 未打开档案（文件浏览器里选中压缩包）时**不在这里同步解析**——
+        // 大档案会冻住界面；冲突交给解压阶段逐条目处理。
+        let pw_ok = if let Some(ar) = self.archive.as_ref().filter(|a| a.path == archive) {
             listed = ar.entries.iter().map(|e| (e.name.clone(), e.is_dir)).collect();
-            pw_ok = true;
-        }
-        let listed_ready = !listed.is_empty();
-        if !listed_ready {
-        match lnzip_core::sdk::entries(archive, opts.password.as_deref()) {
-            Ok(v) => {
-                listed = v.into_iter().map(|e| (e.path, e.is_dir)).collect();
-                pw_ok = true;
-            }
-            Err(e) => {
-                if !is_rar && looks_like_password_error(&e) {
-                    pw_ok = false;
-                }
-            }
-        }
-        }
+            true
+        } else {
+            true
+        };
 
         if !pw_ok {
             self.msg = "需要密码".to_string();
@@ -618,8 +606,13 @@ impl App {
             lnzip_core::seven::Overwrite::Skip => lnzip_core::safe_fs::Existing::Skip,
             lnzip_core::seven::Overwrite::Rename => lnzip_core::safe_fs::Existing::Rename,
         };
-        let total_bytes = lnzip_core::sdk::entries(&archive, opts.password.as_deref())
-            .map(|v| v.iter().map(|e| e.size).sum::<u64>())
+        // 进度总量：已打开档案直接用内存条目表（零 I/O）；
+        // 否则留给后台线程算，绝不在 UI 线程解析整档（大档案会冻住界面）
+        let total_bytes = self
+            .archive
+            .as_ref()
+            .filter(|a| a.path == archive)
+            .map(|a| a.entries.iter().map(|e| e.size).sum::<u64>())
             .unwrap_or(0);
         let dest2 = dest.clone();
         let archive2 = archive.clone();
