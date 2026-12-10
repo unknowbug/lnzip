@@ -607,10 +607,14 @@ pub fn extract(plan: &Plan, progress: impl FnMut(u64) + 'static) -> Result<Repor
 pub fn verify_password(archive: &Path, password: Option<&str>) -> Result<bool, String> {
     let entries = entries(archive, None)?;
     let (h, a) = open_archive(archive, None)?;
+    // 挑**最小的**那个非空文件条目来验口令：
+    // testMode 会把该条目完整解码一遍（7-Zip 要做 CRC 校验），
+    // 挑第一个动辄几 GB 的条目会让"验口令"比解压本身还慢。
     let Some((idx, _)) = entries
         .iter()
         .enumerate()
-        .find(|(_, e)| !e.is_dir && e.size > 0 && e.symlink.is_none())
+        .filter(|(_, e)| !e.is_dir && e.size > 0 && e.symlink.is_none())
+        .min_by_key(|(_, e)| e.size)
     else {
         return Ok(true); // 没有可试条目（空档案/纯目录）
     };
