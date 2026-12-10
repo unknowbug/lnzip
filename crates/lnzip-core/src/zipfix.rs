@@ -674,6 +674,11 @@ pub fn looks_like_zip_error(msg: &str) -> bool {
         || l.contains("is not archive")
         || l.contains("can not open as archive")
         || l.contains("cannot open as archive")
+        // 7-Zip **SDK** 路径的报错：所有 handler 都打不开时我们给的是这句话。
+        // 拼接 ZIP（视频里藏压缩包）正是这种表现，必须让它进入修复流程，
+        // 否则用户只看到"格式不支持或文件损坏"（用户实测：8.4 GB 视频内嵌 ZIP）。
+        || l.contains("没有 handler 能打开")
+        || l.contains("格式不支持或文件损坏")
 }
 
 #[cfg(test)]
