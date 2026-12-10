@@ -2,3 +2,8 @@
 # 需要调试符号时临时 `CARGO_PROFILE_DEV_DEBUG=2 cargo build` 即可。
 [profile.dev]
 debug = false
+
+# 关掉 debug 增量编译：incremental 目录曾把 target/ 又撑到 3.6G。
+# 本项目单测全跑 ~17s，全量重建比增量收益更划算。
+[build]
+incremental = false
