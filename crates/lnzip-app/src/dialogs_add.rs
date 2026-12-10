@@ -324,7 +324,7 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut AddDialog, rect: Rect) -
         }
 
         let row = crate::dialogs::button_row_rect(rect);
-        if let Some(i) = crate::dialogs::buttons(ui, row, &["确定", "取消", "帮助"], Some(0)) {
+        if let Some(i) = crate::dialogs::buttons(ui, row, &["确定", "取消"], Some(0)) {
             match i {
                 0 => do_ok = true,
                 1 => close = true,

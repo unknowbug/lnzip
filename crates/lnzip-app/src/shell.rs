@@ -728,70 +728,83 @@ impl App {
             size.x = size.x.min(full.width() - 8.0).max(200.0);
             size.y = size.y.min(full.height() - 8.0).max(120.0);
             let stack_off = (n - 1 - i) as f32 * 18.0;
-            // 用户拖动标题条产生的偏移（每个对话框实例独立）
+            let base = pos2(
+                full.center().x - size.x / 2.0 + stack_off,
+                full.center().y - size.y / 2.0 + stack_off,
+            );
+
+            // 拖动对话框标题条：**先更新偏移、后算位置**。
+            // 之前是"先画、后改"，画面永远慢指针一帧，快速拖动看起来就是闪。
+            if is_top {
+                let active_id = egui::Id::unique(("dlg-drag-active", self.dialog_gen));
+                let pointer0_id = egui::Id::unique(("dlg-drag-ptr0", self.dialog_gen));
+                let offset0_id = egui::Id::unique(("dlg-drag-off0", self.dialog_gen));
+                let (pressed, down, ptr) = ctx.input(|i| {
+                    (
+                        i.pointer.primary_pressed(),
+                        i.pointer.primary_down(),
+                        i.pointer.interact_pos(),
+                    )
+                });
+                let active: bool = ctx.data(|d| d.get_temp(active_id).unwrap_or(false));
+                let cur_off = crate::dialogs::dlg_offset(ctx);
+                let cap = Rect::from_min_size(
+                    pos2(base.x + cur_off.x, base.y + cur_off.y),
+                    vec2(size.x, crate::dialogs::DLG_CAPTION_H),
+                );
+                let on_close = ptr.map(|p| p.x > cap.right() - 34.0).unwrap_or(true);
+
+                if !down {
+                    ctx.data_mut(|d| d.remove_temp::<bool>(active_id));
+                } else if pressed && !active {
+                    if let Some(p) = ptr {
+                        if cap.contains(p) && !on_close {
+                            ctx.data_mut(|d| {
+                                d.insert_temp(active_id, true);
+                                d.insert_temp(pointer0_id, p);
+                                d.insert_temp(offset0_id, cur_off);
+                            });
+                        }
+                    }
+                } else if active {
+                    let st = ctx
+                        .data(|d| d.get_temp::<egui::Pos2>(pointer0_id))
+                        .zip(ctx.data(|d| d.get_temp::<egui::Vec2>(offset0_id)));
+                    if let (Some((p0, off0)), Some(p)) = (st, ptr) {
+                        let want = off0 + (p - p0);
+                        // 夹进窗口：纯函数（同样指针位置 → 同样偏移），不会来回弹
+                        let clamped = egui::Vec2::new(
+                            (base.x + want.x)
+                                .clamp(full.left(), (full.right() - size.x).max(full.left()))
+                                - base.x,
+                            (base.y + want.y)
+                                .clamp(full.top(), (full.bottom() - size.y).max(full.top()))
+                                - base.y,
+                        );
+                        if std::env::var_os("LNZIP_DEBUG").is_some() {
+                            eprintln!(
+                                "[dlg-drag] gen={} ptr=({:.0},{:.0}) want=({:.0},{:.0}) clamped=({:.0},{:.0})",
+                                self.dialog_gen, p.x, p.y, want.x, want.y, clamped.x, clamped.y
+                            );
+                        }
+                        crate::dialogs::set_dlg_offset(ctx, clamped);
+                    }
+                }
+            }
+
+            // 用**最新**偏移算位置：同一帧到位，没有一帧延迟
             let drag_off = if is_top {
                 crate::dialogs::dlg_offset(ctx)
             } else {
                 egui::Vec2::ZERO
             };
-            let pos = pos2(
-                full.center().x - size.x / 2.0 + stack_off + drag_off.x,
-                full.center().y - size.y / 2.0 + stack_off + drag_off.y,
-            );
-            // 夹进窗口：窗口被缩小时对话框（连同底部按钮）不能跑到窗外，
-            // 否则按钮点不到，只能 Esc。
+            let pos = pos2(base.x + drag_off.x, base.y + drag_off.y);
             let clamped = pos2(
                 pos.x.clamp(full.left(), (full.right() - size.x).max(full.left())),
                 pos.y.clamp(full.top(), (full.bottom() - size.y).max(full.top())),
             );
             let rect = Rect::from_min_size(clamped, size);
 
-            // 拖动对话框标题条移动它（WinRAR 里对话框是真窗口，标题栏可拖；
-            // 我们是主窗口内的伪窗口，因此在这里用指针状态自己实现）。
-            if is_top {
-                let did = egui::Id::unique(("dlg-drag-active", self.dialog_gen));
-                let (pressed, down, ptr, delta) = ctx.input(|i| {
-                    (
-                        i.pointer.primary_pressed(),
-                        i.pointer.primary_down(),
-                        i.pointer.interact_pos(),
-                        i.pointer.delta(),
-                    )
-                });
-                let cap = Rect::from_min_size(
-                    rect.min,
-                    vec2(rect.width(), crate::dialogs::DLG_CAPTION_H),
-                );
-                let on_close = ptr.map(|p| p.x > rect.right() - 34.0).unwrap_or(true);
-                if pressed && ptr.map(|p| cap.contains(p) && !on_close).unwrap_or(false) {
-                    ctx.data_mut(|d| d.insert_temp(did, true));
-                }
-                let active: bool = ctx.data(|d| d.get_temp(did).unwrap_or(false));
-                if !down {
-                    ctx.data_mut(|d| d.remove_temp::<bool>(did));
-                } else if active && delta != egui::Vec2::ZERO {
-                    crate::dialogs::add_dlg_offset(ctx, delta);
-                }
-            }
-            if is_top && !self.compact {
-                // 点击遮罩区不传递到下层
-                // 只挡标题栏以下的部分：标题栏要留给拖动，否则进度框一开
-                // 整个窗口就点不动（用户实测：解压时窗口移不了）。
-                let block = Rect::from_min_max(
-                    pos2(full.left(), full.top() + lnzip_ui::theme::TITLEBAR_H),
-                    full.max,
-                );
-                // 挡住主界面：用 Middle，**必须低于对话框的 Foreground**。
-                // 之前两者都是 Foreground，而 egui 同层内按 layer id 排序（不是创建顺序），
-                // 于是遮挡层有时盖在对话框上面 —— 表现为"对话框点不动"（实测于最大化窗口）。
-                egui::Area::new(egui::Id::unique("dlg_blocker"))
-                    .order(egui::Order::Middle)
-                    .fade_in(false)
-                    .fixed_pos(block.min)
-                    .show(ctx, |ui| {
-                        ui.allocate_rect(block, Sense::click_and_drag());
-                    });
-            }
             // 紧凑模式窗口里只有对话框，不需要遮挡层（遮挡层会抢输入）
             let compact = self.compact;
             let closed = crate::dialogs::draw(self, ctx, &mut dlg, rect, is_top, compact);

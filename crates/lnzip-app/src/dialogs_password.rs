@@ -189,7 +189,7 @@ pub fn draw_enter(app: &mut App, ctx: &egui::Context, d: &mut EnterPassword, rec
 
         // 按钮
         let row = crate::dialogs::button_row_rect(rect);
-        if let Some(i) = crate::dialogs::buttons(ui, row, &["确定", "取消", "帮助"], Some(0)) {
+        if let Some(i) = crate::dialogs::buttons(ui, row, &["确定", "取消"], Some(0)) {
             match i {
                 0 => do_ok = true,
                 1 => close = true,
@@ -422,7 +422,7 @@ pub fn draw_set(app: &mut App, ctx: &egui::Context, d: &mut SetPassword, rect: R
         }
 
         let row = crate::dialogs::button_row_rect(rect);
-        if let Some(i) = crate::dialogs::buttons(ui, row, &["确定", "取消", "帮助"], Some(0)) {
+        if let Some(i) = crate::dialogs::buttons(ui, row, &["确定", "取消"], Some(0)) {
             match i {
                 0 => do_ok = true,
                 1 => close = true,
@@ -747,7 +747,7 @@ pub fn draw_edit(app: &mut App, ctx: &egui::Context, d: &mut EditDialog, rect: R
         }
 
         let row = crate::dialogs::button_row_rect(rect);
-        if let Some(i) = crate::dialogs::buttons(ui, row, &["确定", "取消", "帮助"], Some(0)) {
+        if let Some(i) = crate::dialogs::buttons(ui, row, &["确定", "取消"], Some(0)) {
             match i {
                 0 => do_ok = true,
                 1 => close = true,

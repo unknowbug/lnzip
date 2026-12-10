@@ -201,7 +201,7 @@ pub fn draw_info(_app: &mut App, ctx: &egui::Context, d: &mut InfoDialog, rect: 
             }
         }
         let row = crate::dialogs::button_row_rect(rect);
-        if let Some(i) = crate::dialogs::buttons(ui, row, &["确定", "帮助"], Some(0)) {
+        if let Some(i) = crate::dialogs::buttons(ui, row, &["确定"], Some(0)) {
             if i == 0 {
                 close = true;
             }

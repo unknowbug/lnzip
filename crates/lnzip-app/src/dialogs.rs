@@ -34,11 +34,11 @@ pub fn dlg_offset(ctx: &egui::Context) -> egui::Vec2 {
         .unwrap_or(egui::Vec2::ZERO)
 }
 
-pub fn add_dlg_offset(ctx: &egui::Context, delta: egui::Vec2) {
+/// 直接设置当前对话框的拖动偏移（绝对量，不是增量）
+pub fn set_dlg_offset(ctx: &egui::Context, v: egui::Vec2) {
     let gen = dlg_gen(ctx);
     let id = egui::Id::unique(("dlg-off", gen));
-    let cur = ctx.data(|d| d.get_temp::<egui::Vec2>(id)).unwrap_or(egui::Vec2::ZERO);
-    ctx.data_mut(|d| d.insert_temp(id, cur + delta));
+    ctx.data_mut(|d| d.insert_temp(id, v));
 }
 
 pub fn frame(ui: &mut Ui, rect: Rect, title: &str) -> (Rect, bool) {
