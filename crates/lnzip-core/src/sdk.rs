@@ -17,6 +17,7 @@ type FnCount = unsafe extern "C" fn(*mut c_void) -> u32;
 type FnItemPath = unsafe extern "C" fn(*mut c_void, u32, *mut c_char, i32) -> i32;
 type FnItemIsDir = unsafe extern "C" fn(*mut c_void, u32) -> i32;
 type FnItemSize = unsafe extern "C" fn(*mut c_void, u32) -> u64;
+type FnItemSymlink = unsafe extern "C" fn(*mut c_void, u32, *mut c_char, i32) -> i32;
 type PickPath = unsafe extern "C" fn(*mut c_void, u32) -> *mut c_char;
 type OnData = unsafe extern "C" fn(*mut c_void, u32, *const c_void, u32) -> u32;
 type FnExtract =
@@ -30,6 +31,7 @@ struct Api {
     item_path: FnItemPath,
     item_is_dir: FnItemIsDir,
     item_size: FnItemSize,
+    item_symlink: FnItemSymlink,
     extract: FnExtract,
     close: FnClose,
 }
@@ -95,6 +97,7 @@ fn api() -> Result<&'static Api, String> {
                 item_path: take!("lz_item_path", FnItemPath),
                 item_is_dir: take!("lz_item_is_dir", FnItemIsDir),
                 item_size: take!("lz_item_size", FnItemSize),
+                item_symlink: take!("lz_item_symlink", FnItemSymlink),
                 extract: take!("lz_extract", FnExtract),
                 close: take!("lz_close", FnClose),
             };
@@ -124,6 +127,8 @@ pub struct Entry {
     pub path: String,
     pub is_dir: bool,
     pub size: u64,
+    /// 非空 = 符号链接，内容是链接目标
+    pub symlink: Option<String>,
 }
 
 struct HandleGuard(*mut c_void, FnClose);
@@ -155,12 +160,14 @@ fn open_archive(archive: &Path, password: Option<&str>) -> Result<(HandleGuard, 
         let msg = unsafe { CStr::from_ptr(err.as_ptr() as *const c_char) }
             .to_string_lossy()
             .to_string();
-        let msg = if msg.trim().is_empty() {
+        let need_pw = msg.to_lowercase().contains("password") || msg.contains("加密");
+        return Err(if need_pw {
+            "需要密码（口令错误或未提供）".to_string()
+        } else if msg.trim().is_empty() {
             "无法打开档案（格式不支持或口令错误）".to_string()
         } else {
             msg
-        };
-        return Err(msg);
+        });
     }
     Ok((HandleGuard(h, a.close), *a))
 }
@@ -181,10 +188,23 @@ pub fn entries(archive: &Path, password: Option<&str>) -> Result<Vec<Entry>, Str
             unsafe { (a.item_path)(h.0, i, buf.as_mut_ptr() as *mut c_char, buf.len() as i32) };
         }
         let path = String::from_utf8_lossy(&buf[..need as usize]).to_string();
+        let link_need = unsafe {
+            (a.item_symlink)(h.0, i, buf.as_mut_ptr() as *mut c_char, buf.len() as i32)
+        };
+        let symlink = if link_need >= 0 {
+            if link_need as usize >= buf.len() {
+                buf.resize(link_need as usize + 1, 0);
+                unsafe { (a.item_symlink)(h.0, i, buf.as_mut_ptr() as *mut c_char, buf.len() as i32) };
+            }
+            Some(String::from_utf8_lossy(&buf[..link_need as usize]).to_string())
+        } else {
+            None
+        };
         out.push(Entry {
             path,
             is_dir: unsafe { (a.item_is_dir)(h.0, i) } != 0,
             size: unsafe { (a.item_size)(h.0, i) },
+            symlink,
         });
     }
     Ok(out)
@@ -282,6 +302,19 @@ impl Ctx {
         if e.is_dir {
             self.picked_dirs += 1;
             return Some((target, true));
+        }
+        if let Some(link) = &e.symlink {
+            // 符号链接条目：优先原样建链接；建不出来就退回普通文件，别把条目丢掉
+            if !target.exists() {
+                let t = std::path::PathBuf::from(link);
+                if crate::safe_fs::create_symlink(&t, &target).is_ok() {
+                    self.picked_files += 1;
+                    return None;
+                }
+            } else {
+                self.picked_files += 1;
+                return None;
+            }
         }
         self.picked_files += 1;
         if target.exists() {
@@ -400,6 +433,11 @@ pub fn extract(plan: &Plan, progress: impl FnMut(u64) + 'static) -> Result<Repor
         let msg = unsafe { CStr::from_ptr(err.as_ptr() as *const c_char) }
             .to_string_lossy()
             .to_string();
+        // E_ABORT(0x80004004) = 我们的口令回调拒绝了：需要口令
+        let need_pw = msg.contains("0x80004004") || msg.to_lowercase().contains("password");
+        if need_pw {
+            return Err("需要密码（口令错误或未提供）".to_string());
+        }
         return Err(if msg.trim().is_empty() {
             "解压失败".to_string()
         } else {

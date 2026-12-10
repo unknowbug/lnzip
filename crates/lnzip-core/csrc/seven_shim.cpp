@@ -171,6 +171,7 @@ struct Item {
   UString path;
   bool is_dir = false;
   UInt64 size = 0;
+  UString symlink;   // 非空 = 该条目是符号链接，内容是目标路径
 };
 
 struct Handle {
@@ -301,6 +302,19 @@ int lz_item_path(void *h, unsigned i, char *buf, int cap) {
 int lz_item_is_dir(void *h, unsigned i) {
   auto *hd = (Handle *)h;
   return (hd && i < hd->items.size() && hd->items[i].is_dir) ? 1 : 0;
+}
+
+int lz_item_symlink(void *h, unsigned i, char *buf, int cap) {
+  auto *hd = (Handle *)h;
+  if (!hd || i >= hd->items.size() || hd->items[i].symlink.IsEmpty()) return -1;
+  AString a;
+  ConvertUnicodeToUTF8(hd->items[i].symlink, a);
+  const int need = (int)a.Len();
+  if (buf && cap > need) {
+    memcpy(buf, a.Ptr(), (size_t)need);
+    buf[need] = 0;
+  }
+  return need;
 }
 
 unsigned long long lz_item_size(void *h, unsigned i) {

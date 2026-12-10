@@ -613,6 +613,7 @@ impl App {
                         let _ = tx.send(TaskEvent::Done(Ok(0)));
                     }
                     Err(e) => {
+                        // "需要密码" 交给上层既有流程弹口令框（见 finish_task）
                         let _ = tx.send(TaskEvent::Done(Err(e)));
                     }
                 }
