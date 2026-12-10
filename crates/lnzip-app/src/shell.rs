@@ -463,7 +463,7 @@ impl App {
                     Stroke::new(1.0, SHADOW),
                     StrokeKind::Inside,
                 );
-                clicked = w::menu_popup_owned(ui, panel, &labels, hot);
+                clicked = w::menu_popup_compact(ui, panel, &labels, hot);
             });
 
         if let Some(i) = clicked {
@@ -632,7 +632,8 @@ impl App {
         if labels.is_empty() {
             labels.push(MenuItem::disabled("（空）"));
         }
-        let geom = w::menu_geom_ui(ctx, &labels);
+        // 无勾号场景：用 compact 版，左边不留 22px 的勾号空档
+        let geom = w::menu_geom_compact(ctx, &labels);
         let width = if row.width() > 40.0 { row.width() } else { 260.0 };
         let panel = Rect::from_min_size(pos, vec2(width, geom.height));
         let hot = ctx.input(|i| i.pointer.hover_pos()).and_then(|hp| {
@@ -657,7 +658,7 @@ impl App {
                     Stroke::new(1.0, SHADOW),
                     StrokeKind::Inside,
                 );
-                clicked = w::menu_popup_owned(ui, panel, &labels, hot);
+                clicked = w::menu_popup_compact(ui, panel, &labels, hot);
             });
         if let Some(i) = clicked {
             if let Some(p) = items.get(i).cloned() {
