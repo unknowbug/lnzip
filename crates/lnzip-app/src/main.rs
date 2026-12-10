@@ -40,6 +40,7 @@ fn main() -> eframe::Result<()> {
                 println!("形态: {}", match fix {
                     lnzip_core::zipfix::ZipFix::Prefixed(_) => "ZIP 在末尾（前面有附加数据）",
                     lnzip_core::zipfix::ZipFix::Trailing(_) => "ZIP 在前（尾部有附加数据）",
+                    lnzip_core::zipfix::ZipFix::Embedded(_) => "ZIP 夹在中间（前景+后尾都有数据）",
                 });
                 println!("附加数据: {}", fix.hint());
                 println!("判定: {}", fix.describe());

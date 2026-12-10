@@ -1305,17 +1305,26 @@ impl App {
             short_hash(&src.display().to_string())
         ));
 
+        // total_hint 用"要复制的字节数"，进度条才有意义
+        let copy_total = match lnzip_core::zipfix::analyze(&src) {
+            Ok(Some(lnzip_core::zipfix::ZipFix::Embedded(e))) => e.end - e.start,
+            Ok(Some(lnzip_core::zipfix::ZipFix::Prefixed(p))) => p.file_size - p.prefix_len,
+            _ => 0,
+        };
         self.spawn_task(
             TaskKind::ZipFix,
             src.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
-            0,
+            copy_total,
             PostAction::None,
             Vec::new(),
             Some(src.clone()),
             None,
             move |_seven, _cancel, tx: Sender<TaskEvent>| {
                 let _ = tx.send(TaskEvent::Log(format!("{desc}（{hint}）")));
-                match lnzip_core::zipfix::repair_to(&src, &out) {
+                let ptx = tx.clone();
+                match lnzip_core::zipfix::repair_to_with_progress(&src, &out, |p| {
+                    let _ = ptx.send(TaskEvent::Percent(p));
+                }) {
                     Ok(Some(_)) => {
                         let _ = tx.send(TaskEvent::ZipFixed(out.clone()));
                         let _ = tx.send(TaskEvent::Done(Ok(0)));

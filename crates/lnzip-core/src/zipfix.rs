@@ -53,10 +53,23 @@ pub struct JunkTrailer {
     pub hint: String,
 }
 
+/// ZIP 被夹在中间：前面是伪装数据（MP4/JPG…），后面还拖着一截。
+#[derive(Clone, Debug)]
+pub struct Embedded {
+    pub file_size: u64,
+    /// ZIP 负载起点（= 第 0 条本地头的绝对偏移）
+    pub start: u64,
+    /// ZIP 负载终点（EOCD + 注释之后）
+    pub end: u64,
+    pub entries: u64,
+    pub hint: String,
+}
+
 #[derive(Clone, Debug)]
 pub enum ZipFix {
     Prefixed(ZipPrefix),
     Trailing(JunkTrailer),
+    Embedded(Embedded),
 }
 
 impl ZipFix {
@@ -66,6 +79,12 @@ impl ZipFix {
                 "ZIP 前面有 {} 的附加数据（共 {} 个条目）",
                 human(p.prefix_len),
                 p.entries
+            ),
+            ZipFix::Embedded(e) => format!(
+                "ZIP 夹在中间（前面 {} 伪装数据、后面还拖 {} 尾巴，共 {} 个条目）",
+                human(e.start),
+                human(e.file_size - e.end),
+                e.entries
             ),
             ZipFix::Trailing(t) => format!(
                 "ZIP 后面多出 {} 的附加数据（共 {} 个条目）",
@@ -78,6 +97,7 @@ impl ZipFix {
         match self {
             ZipFix::Prefixed(p) => &p.hint,
             ZipFix::Trailing(t) => &t.hint,
+            ZipFix::Embedded(e) => &e.hint,
         }
     }
 }
@@ -424,15 +444,159 @@ pub fn analyze(path: &Path) -> io::Result<Option<ZipFix>> {
             })));
         }
     }
+    // --- 形态 C：前缀 + ZIP + 尾巴（伪装视频里塞 ZIP 的常见形态） ---
+    if let Some(e) = find_eocd_middle(&mut f, size)? {
+        let end = e.pos + EOCD_MIN + e.comment_len;
+        if e.start > 0 && end < size {
+            let hint = hint_of(&mut f, e.start, 64);
+            return Ok(Some(ZipFix::Embedded(Embedded {
+                file_size: size,
+                start: e.start,
+                end,
+                entries: e.entries,
+                hint,
+            })));
+        }
+    }
+
+    Ok(None)
+}
+
+/// 中间形态的 EOCD 探测：不要求 EOCD 紧贴文件尾，并根据
+/// `前缀长度 = (EOCD − CD 大小) − CD 记录偏移` 反推 ZIP 起点。
+struct MiddleEocd {
+    pos: u64,
+    entries: u64,
+    comment_len: u64,
+    /// 反推出的 ZIP 负载起点
+    start: u64,
+}
+
+fn find_eocd_middle(f: &mut File, size: u64) -> io::Result<Option<MiddleEocd>> {
+    let tail_len = (MAX_COMMENT + EOCD_MIN + 64).min(size);
+    let start_win = size - tail_len;
+    let mut buf = vec![0u8; tail_len as usize];
+    f.seek(SeekFrom::Start(start_win))?;
+    f.read_exact(&mut buf)?;
+
+    let mut i = buf.len();
+    while i >= 4 {
+        i -= 1;
+        // 先做边界检查，再读签名（顺序反了会越界 panic）
+        if (i as u64) + EOCD_MIN > buf.len() as u64 || rd_u32(&buf, i) != SIG_EOCD {
+            continue;
+        }
+        let cmt = rd_u16(&buf, i + 20) as u64;
+        let pos = start_win + i as u64;
+        if pos + EOCD_MIN + cmt > size {
+            continue;
+        }
+        let entries = rd_u16(&buf, i + 10) as u64;
+        let cd_size = rd_u32(&buf, i + 12) as u64;
+        let cd_offset = rd_u32(&buf, i + 16) as u64;
+
+        // 先按"ZIP64 记录链"推 ZIP 起点：ZIP64 EOCD(56) + 定位器(20) 紧贴 EOCD 之前，
+        // 定位器里的偏移字段和经典 EOCD 一样是**相对 ZIP 起点**的。
+        let mut start_opt: Option<u64> = None;
+        if pos >= 76 {
+            let mut lrec = [0u8; 20];
+            let mut zrec = [0u8; 56];
+            let ok = f.seek(SeekFrom::Start(pos - 20)).is_ok()
+                && f.read(&mut lrec).unwrap_or(0) == 20
+                && f.seek(SeekFrom::Start(pos - 76)).is_ok()
+                && f.read(&mut zrec).unwrap_or(0) == 56;
+            if ok
+                && rd_u32(&lrec, 0) == 0x0706_4b50
+                && rd_u32(&zrec, 0) == 0x0606_4b50
+            {
+                let z_rel = rd_u64(&lrec, 8); // ZIP64 EOCD 相对 ZIP 起点的偏移
+                let z_abs = pos - 76;
+                if z_rel > 0 && z_abs > z_rel {
+                    start_opt = Some(z_abs - z_rel);
+                }
+            }
+        }
+
+        // 经典布局：CD 紧贴 EOCD 之前，前缀 = (EOCD − CD 大小) − CD 偏移
+        if start_opt.is_none() {
+            if cd_size == 0 || cd_size > pos {
+                continue;
+            }
+            let cd_abs = pos - cd_size;
+            if let Some(p) = cd_abs.checked_sub(cd_offset) {
+                start_opt = Some(p);
+            }
+        }
+
+        let Some(p) = start_opt else { continue };
+        // 校验：ZIP 起点必须是本地头
+        let mut probe = [0u8; 4];
+        let local_ok = p + 4 <= size
+            && f.seek(SeekFrom::Start(p)).is_ok()
+            && f.read(&mut probe).map(|n| n == 4).unwrap_or(false)
+            && rd_u32(&probe, 0) == SIG_LOCAL;
+        // 校验：CD 位置必须能按"起点 + CD 偏移"命中
+        let mut ok_cd = false;
+        if p + cd_offset + 4 <= size {
+            let mut c = [0u8; 4];
+            if f.seek(SeekFrom::Start(p + cd_offset)).is_ok()
+                && f.read(&mut c).map(|n| n == 4).unwrap_or(false)
+            {
+                ok_cd = rd_u32(&c, 0) == SIG_CD;
+            }
+        }
+        // 本地头能命中就采纳（CD 命中是加分项，不强求：个别工具写的偏移不精确）
+        let _ = ok_cd;
+        if local_ok {
+            if std::env::var_os("LNZIP_DEBUG").is_some() {
+                eprintln!("[zipfix] middle start={p} pos={pos} cd_offset={cd_offset} cd_size={cd_size}");
+            }
+            return Ok(Some(MiddleEocd {
+                pos,
+                entries,
+                comment_len: cmt,
+                start: p,
+            }));
+        }
+    }
     Ok(None)
 }
 
 /// 生成修复副本。返回 None 表示这份文件不是拼接 ZIP（不写文件）。
 pub fn repair_to(path: &Path, out: &Path) -> io::Result<Option<ZipFix>> {
+    repair_to_with_progress(path, out, |_| {})
+}
+
+/// 带进度回调的修复（回调参数为 0..=100）。
+pub fn repair_to_with_progress(
+    path: &Path,
+    out: &Path,
+    mut progress: impl FnMut(u32),
+) -> io::Result<Option<ZipFix>> {
     let Some(fix) = analyze(path)? else {
         return Ok(None);
     };
     match &fix {
+        ZipFix::Embedded(e) => {
+            let mut src = File::open(path)?;
+            src.seek(SeekFrom::Start(e.start))?;
+            let mut dst = File::create(out)?;
+            let total = (e.end - e.start).max(1);
+            let mut left = e.end - e.start;
+            let mut buf = vec![0u8; SCAN_CHUNK];
+            while left > 0 {
+                let want = buf.len().min(left as usize);
+                let n = src.read(&mut buf[..want])?;
+                if n == 0 {
+                    break;
+                }
+                dst.write_all(&buf[..n])?;
+                left -= n as u64;
+                progress((((total - left) * 100) / total) as u32);
+            }
+            dst.flush()?;
+            progress(100);
+        }
         ZipFix::Prefixed(info) => {
             let mut src = File::open(path)?;
             src.seek(SeekFrom::Start(info.prefix_len))?;
@@ -705,5 +869,39 @@ mod tests {
         assert!(sniff(b"\x00\x00\x00\x18ftypheic....").contains("HEIC"));
         assert!(sniff(b"MZ\x90\x00").contains("PE"));
         assert!(sniff(b"\x01\x02\x03\x04").contains("未识别"));
+    }
+
+    #[test]
+    fn detects_zip_between_prefix_and_suffix() {
+        // 造：MP4 前缀 + 普通 ZIP（偏移相对负载）+ 17KB 尾巴
+        let mut zip = make_zip(&[("a.txt", b"hello")], &[], true); // 相对偏移
+        let prefix = vec![0xABu8; 4096];
+        let suffix = vec![0xCDu8; 17_000];
+        let mut file = Vec::new();
+        file.extend_from_slice(&prefix);
+        let zip_off = file.len() as u64;
+        file.append(&mut zip);
+        file.extend_from_slice(&suffix);
+
+        let dir = std::env::temp_dir().join(format!("lnzip-mid-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("mid.bin");
+        std::fs::write(&path, &file).unwrap();
+
+        let fix = analyze(&path).unwrap().expect("应识别为夹在中间的 ZIP");
+        match fix {
+            ZipFix::Embedded(e) => {
+                assert_eq!(e.start, zip_off, "ZIP 起点应等于前缀长度");
+                assert_eq!(e.end, zip_off + (file.len() as u64 - zip_off - suffix.len() as u64));
+            }
+            other => panic!("形态判错: {other:?}"),
+        }
+
+        // 修复副本应能被 7z/解析器当作普通 ZIP
+        let out = dir.join("fixed.zip");
+        repair_to(&path, &out).unwrap().expect("应能修复");
+        let data = std::fs::read(&out).unwrap();
+        assert_eq!(&data[0..4], b"PK\x03\x04");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

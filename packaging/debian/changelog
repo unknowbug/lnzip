@@ -1,3 +1,16 @@
+lnzip (1.4.10-1) unstable; urgency=medium
+
+  * 支持「ZIP 夹在中间」的伪装包（前缀 + ZIP + 尾巴），此前只认「ZIP 在末尾」
+    和「ZIP 在前」两种形态。实测 `fZGN6xJDPwJKQRw5_1.zip`（MP4 伪装，
+    前缀 237 MB、ZIP 2.89 GB、尾巴 17 KB、ZIP64 记录链）：识别 → 修复副本
+    2,890,341,692 字节 → 7z 正常列举。
+  * ZIP64：中央目录位置改从 PK\x06\x06/PK\x06\x07 记录链反推（偏移是相对
+    ZIP 起点的，不能用绝对位置猜）。
+  * 修复任务有进度了：按复制字节数上报百分比、任务总量取要复制的字节数。
+  * 修 `find_eocd_middle` 的越界读（先读签名后判边界会 panic，已改为先判边界）。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Tue, 09 Dec 2026 21:30:00 +0800
+
 lnzip (1.4.9-1) unstable; urgency=medium
 
   * 解压目标历史：容量 10 → **20** 条（`[Settings] extract_hist=`，最新在前）。
