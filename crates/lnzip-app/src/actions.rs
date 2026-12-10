@@ -33,7 +33,7 @@ pub fn promote_plan(dest: &Path, names: &[String]) -> Option<PromotePlan> {
         return None;
     }
     Some(PromotePlan {
-        stage: dest.to_path_buf(), // 就地解压：没有暂存目录
+        stage: lnzip_core::safe_fs::cache_stage_dir(),
         dest: dest.to_path_buf(),
         anchor,
         roots,
@@ -411,13 +411,33 @@ impl App {
                 } else if names.is_empty() {
                     from_archive
                 } else {
+                    let sels: Vec<String> = names
+                        .iter()
+                        .map(|x| x.trim_end_matches('/').to_string())
+                        .collect();
                     from_archive
                         .into_iter()
-                        .filter(|(n, _)| names.iter().any(|x| x == n))
+                        .filter(|(n, _)| {
+                            let nn = n.trim_end_matches('/');
+                            sels.iter().any(|sel| nn == sel || nn.starts_with(&format!("{sel}/")))
+                        })
                         .collect()
                 }
             };
-            let items = lnzip_core::collide::find(&dest, &entries);
+            // 选中条目会"提根"：判断冲突必须用**落地后的相对路径**
+            // （档案里是 `A277/ポクと痴女/x`，落地是 `ポクと痴女/x`）。
+            let coll_entries: Vec<(String, bool)> = match promote_plan(&dest, &names) {
+                Some(plan) => entries
+                    .iter()
+                    .map(|(n, is_dir)| {
+                        let rel = lnzip_core::selection::strip(n, &plan.anchor).to_string();
+                        (rel, *is_dir)
+                    })
+                    .filter(|(n, _)| !n.is_empty())
+                    .collect(),
+                None => entries.clone(),
+            };
+            let items = lnzip_core::collide::find(&dest, &coll_entries);
             if std::env::var_os("LNZIP_DEBUG").is_some() {
                 eprintln!("[ask] entries={} collisions={}", entries.len(), items.len());
             }
@@ -564,11 +584,26 @@ impl App {
         // 选中条目时：工具解到目标内的暂存子目录，成功后在**后台线程**里把
         // 去掉公共父级后的根搬上来（WinRAR 行为：选中项成为根）。
         // 以前这段是同步跑的，大档案一点确定就卡死 UI。
-        // 「选中条目提根」不再使用暂存目录：直接解到目标，再把去掉公共父级后的
-        // 根 **重命名上去**（move 不是 delete）。空出来的父目录留着不管——
-        // 宁可留几个空目录，也绝不调用任何删除。
+        // 「选中条目提根」：解到**缓存里的暂存目录**，再把去掉公共父级后的根搬进目标。
+        // 暂存放在 ~/.cache/lnzip/stage-<pid>（我们自己的命名空间），
+        // 不在用户目标目录里留空父目录（曾经因此多出一个 `A277/`）。
         let promote = promote_plan(&dest, &names);
-        let tool_dest = dest.clone();
+        let move_policy = match opts.overwrite {
+            lnzip_core::seven::Overwrite::Ask | lnzip_core::seven::Overwrite::Overwrite => {
+                lnzip_core::safe_fs::Existing::Replace
+            }
+            lnzip_core::seven::Overwrite::Skip => lnzip_core::safe_fs::Existing::Skip,
+            lnzip_core::seven::Overwrite::Rename => lnzip_core::safe_fs::Existing::Rename,
+        };
+        let tool_dest = match &promote {
+            Some(plan) => {
+                let stage = plan.stage.clone();
+                let _ = lnzip_core::safe_fs::remove_own_cache_dir(&stage);
+                let _ = std::fs::create_dir_all(&stage);
+                stage
+            }
+            None => dest.clone(),
+        };
         let dest2 = tool_dest.clone();
         let promote2 = promote.clone();
         let archive2 = archive.clone();
@@ -594,6 +629,9 @@ impl App {
                     }
                 };
                 let promote_after = |code: Result<i32, String>| -> Result<i32, String> {
+                    if std::env::var_os("LNZIP_DEBUG").is_some() {
+                        eprintln!("[promote] code={code:?} plan={:?}", promote2.as_ref().map(|p| (&p.stage, &p.anchor, &p.roots)));
+                    }
                     if let Some(plan) = promote2.clone() {
                         let (stage, final_dest, anchor, roots) =
                             (plan.stage, plan.dest, plan.anchor, plan.roots);
@@ -606,14 +644,19 @@ impl App {
                                 if let Some(parent) = to.parent() {
                                     let _ = std::fs::create_dir_all(parent);
                                 }
+                                if std::env::var_os("LNZIP_DEBUG").is_some() {
+                                    eprintln!("[promote] move {} -> {} exists={}", from.display(), to.display(), from.exists());
+                                }
                                 if from.exists() {
-                                    if lnzip_core::selection::move_into(&from, &to).is_err() {
+                                    if lnzip_core::safe_fs::move_into_with(&from, &to, move_policy).is_err() {
                                         all = false;
                                     }
                                 } else {
                                     all = false;
                                 }
                             }
+                            // 搬完就清掉我们自己的缓存暂存（只允许清 ~/.cache/lnzip/stage-<pid>）
+                            let _ = lnzip_core::safe_fs::remove_own_cache_dir(&stage);
                             if !all {
                                 return Err("解压完成，但部分条目没能搬到目标目录".to_string());
                             }
@@ -1665,7 +1708,8 @@ mod promote_tests {
         let p = promote_plan(&PathBuf::from("/tmp/out"), &names).unwrap();
         assert_eq!(p.anchor, "src/A200/Deeper");
         assert_eq!(p.roots, vec!["g.txt".to_string()]);
-        assert!(p.stage.starts_with("/tmp/out"));
+        // 暂存目录现在固定在我们的缓存命名空间里，绝不在目标目录内
+        assert!(p.stage.starts_with(lnzip_core::safe_fs::cache_stage_dir().parent().unwrap()));
         assert_eq!(p.dest, PathBuf::from("/tmp/out"));
     }
 
@@ -1707,8 +1751,10 @@ mod promote_tests {
         // 选中条目时暂存目录必须是 dest 下的隐藏子目录，绝不等于 dest 本身
         let names = vec!["08/file.bin".to_string()];
         let plan = promote_plan(&dest, &names).expect("应生成提根计划");
-        // 就地解压：不再有任何暂存目录，也就不存在"清理暂存"这种删除
-        assert_eq!(plan.stage, dest);
+        // 暂存必须在缓存目录里（所以目标目录里不会残留空父目录）
+        assert_ne!(plan.stage, dest);
+        assert!(!plan.stage.starts_with(&dest));
+        assert!(plan.stage.starts_with(lnzip_core::safe_fs::cache_stage_dir().parent().unwrap()));
         assert_eq!(plan.roots, vec!["file.bin".to_string()]);
     }
 }

@@ -46,25 +46,28 @@ fn stem_of(p: &Path) -> String {
 ///
 /// | 入口 | 规则 |
 /// |---|---|
-/// | [`EntryPoint::InAppDialog`] | 历史第一条（上次解压路径）；无历史 → 档案所在目录；再退到 `cwd/<档案名>` |
+/// | [`EntryPoint::InAppDialog`]（已打开档案） | 档案所在文件夹（"当前文件夹"），不看历史 |
+/// | [`EntryPoint::InAppDialog`]（未打开档案，选中的压缩文件） | 历史第一条；无历史 → `cwd/<档案名>` |
 /// | [`EntryPoint::RightClickPanel`] | 档案所在目录本身（**不新建以档案名命名的文件夹**），不看历史 |
 /// | [`EntryPoint::ExtractHere`] | `cwd` 本身 |
 pub fn default_extract_dest(entry: EntryPoint, ctx: &DestCtx) -> PathBuf {
     match entry {
-        EntryPoint::InAppDialog => {
-            if let Some(h) = ctx.history.first() {
-                if !h.is_empty() {
-                    return PathBuf::from(h);
+        EntryPoint::InAppDialog => match ctx.archive {
+            // 档案管理器里：默认就是档案所在的"当前文件夹"
+            Some(a) => a.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| ctx.cwd.to_path_buf()),
+            // 文件浏览器里选中一个压缩文件时才参考历史
+            None => {
+                if let Some(h) = ctx.history.first() {
+                    if !h.is_empty() {
+                        return PathBuf::from(h);
+                    }
                 }
-            }
-            match ctx.archive {
-                Some(a) => a.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| ctx.cwd.to_path_buf()),
-                None => match ctx.subject {
+                match ctx.subject {
                     Some(sub) => ctx.cwd.join(stem_of(sub)),
                     None => ctx.cwd.to_path_buf(),
-                },
+                }
             }
-        }
+        },
         // 右键解压：直接解到档案所在的文件夹，**不再套一层 `<档案名>/`**
         EntryPoint::RightClickPanel => match ctx.archive {
             Some(a) => a.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| ctx.cwd.to_path_buf()),
@@ -83,9 +86,25 @@ mod tests {
     }
 
     #[test]
-    fn in_app_prefers_history() {
-        let hist = vec!["/last/used".to_string(), "/older".to_string()];
-        let c = ctx(Some(Path::new("/arc/My.zip")), Path::new("/arc"), &hist);
+    fn in_app_with_open_archive_uses_archive_folder() {
+        let hist = vec!["/last/used".to_string()];
+        let c = ctx(Some(Path::new("/dl/A277.zip")), Path::new("/dl"), &hist);
+        assert_eq!(
+            default_extract_dest(EntryPoint::InAppDialog, &c),
+            PathBuf::from("/dl"),
+            "档案管理器里默认应是档案所在的当前文件夹，不是历史路径"
+        );
+    }
+
+    #[test]
+    fn in_app_without_archive_prefers_history() {
+        let hist = vec!["/last/used".to_string()];
+        let c = DestCtx {
+            archive: None,
+            subject: Some(Path::new("/dl/Other.zip")),
+            cwd: Path::new("/dl"),
+            history: &hist,
+        };
         assert_eq!(default_extract_dest(EntryPoint::InAppDialog, &c), PathBuf::from("/last/used"));
     }
 
