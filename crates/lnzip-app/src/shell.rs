@@ -651,14 +651,37 @@ impl App {
                 ui.set_clip_rect(panel.expand(4.0));
                 ui.allocate_space(panel.size());
                 let p = ui.painter().with_clip_rect(panel.expand(4.0));
-                p.rect_filled(panel, egui::CornerRadius::ZERO, FACE);
+                // **白底**（和输入框一致），不是菜单那种灰底
+                p.rect_filled(panel, egui::CornerRadius::ZERO, lnzip_ui::theme::LIST_BG);
                 p.rect_stroke(
                     panel,
                     egui::CornerRadius::ZERO,
                     Stroke::new(1.0, SHADOW),
                     StrokeKind::Inside,
                 );
-                clicked = w::menu_popup_compact(ui, panel, &labels, hot);
+                let mut yy = panel.top() + 2.0;
+                for (i, it) in labels.iter().enumerate() {
+                    let r = Rect::from_min_size(
+                        pos2(panel.left() + 1.0, yy),
+                        vec2(panel.width() - 2.0, MENU_POPUP_ITEM_H),
+                    );
+                    let rowid = ui.make_persistent_id(("pathhist", i));
+                    let rresp = ui.interact(r, rowid, Sense::click());
+                    if hot == Some(i) || rresp.hovered() {
+                        p.rect_filled(r, egui::CornerRadius::ZERO, lnzip_ui::theme::HOT_BG);
+                    }
+                    p.text(
+                        pos2(r.left() + 4.0, r.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        w::ellipsize(ui, &it.label, font(), r.width() - 8.0),
+                        font(),
+                        lnzip_ui::theme::TEXT,
+                    );
+                    if rresp.clicked() {
+                        clicked = Some(i);
+                    }
+                    yy += MENU_POPUP_ITEM_H;
+                }
             });
         if let Some(i) = clicked {
             if let Some(p) = items.get(i).cloned() {
