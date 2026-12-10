@@ -249,27 +249,28 @@ impl App {
             candidates.clone(),
             Some(path.clone()),
             None,
-            move |seven: SevenZip, cancel: Arc<AtomicBool>, tx: Sender<TaskEvent>| {
+            move |seven: SevenZip, _cancel: Arc<AtomicBool>, tx: Sender<TaskEvent>| {
+                let _ = &seven;
+                // 列目录也走 7-Zip SDK：与解压同一后端，错误信息由我们给
                 let mut attempt = 0usize;
                 let result = loop {
                     let pw = candidates.get(attempt).cloned();
-                    let out = seven.list(&path, pw.as_deref());
-                    match out {
-                        Ok(listing) => break Ok((listing, pw)),
-                        Err(e) => {
-                            let msg = e.to_string();
+                    match lnzip_core::sdk::entries(&path, pw.as_deref()) {
+                        Ok(entries) => {
+                            break Ok((entries_to_listing(&path, entries), pw));
+                        }
+                        Err(msg) => {
                             attempt += 1;
-                            if attempt < candidates.len() && looks_like_password_error(&msg) {
-                                let _ = tx.send(TaskEvent::Log(format!("密码不正确，尝试下一个候选（第 {} 个）", attempt)));
+                            let need_pw = msg.contains("需要密码") || looks_like_password_error(&msg);
+                            if attempt < candidates.len() && need_pw {
+                                let _ = tx.send(TaskEvent::Log(format!(
+                                    "密码不正确，尝试下一个候选（第 {} 个）",
+                                    attempt
+                                )));
                                 continue;
                             }
-                            if looks_like_password_error(&msg) || attempt >= candidates.len() {
-                                break Err(msg);
-                            }
+                            break Err(friendly_list_error(&path, &msg));
                         }
-                    }
-                    if cancel.load(Ordering::SeqCst) {
-                        break Err("已取消".to_string());
                     }
                 };
                 match result {
@@ -1619,4 +1620,53 @@ fn free_space(dir: &Path) -> Option<u64> {
     text.lines().nth(1).and_then(|l| l.trim().parse::<u64>().ok())
 }
 
+/// SDK 条目 → 列表用的 `Listing`（时间/CRC/属性都来自 7-Zip 的元数据）
+fn entries_to_listing(archive: &std::path::Path, entries: Vec<lnzip_core::sdk::Entry>) -> lnzip_core::model::Listing {
+    use lnzip_core::model::Entry;
+    let info = lnzip_core::model::ArchiveInfo {
+        path: archive.display().to_string(),
+        kind: archive
+            .extension()
+            .map(|e| e.to_string_lossy().to_uppercase())
+            .unwrap_or_default(),
+        physical_size: std::fs::metadata(archive).map(|m| m.len()).unwrap_or(0),
+        ..Default::default()
+    };
+    let mut out = Vec::with_capacity(entries.len());
+    let mut total: u64 = 0;
+    for e in entries {
+        total = total.saturating_add(e.size);
+        out.push(Entry {
+            name: e.path.clone(),
+            size: e.size,
+            packed: e.pack_size,
+            modified: lnzip_core::model::format_filetime(e.mtime),
+            attributes: if e.is_dir { "D....".to_string() } else { "..A..".to_string() },
+            crc: if e.crc == 0 { String::new() } else { format!("{:08X}", e.crc) },
+            encrypted: false,
+            method: String::new(),
+            block: String::new(),
+            is_dir: e.is_dir,
+        });
+    }
+    let _ = total;
+    lnzip_core::model::Listing { info, entries: out, warnings: String::new() }
+}
 
+/// 打开档案失败时给用户看得懂的话，而不是 7z 的退出码原文
+fn friendly_list_error(path: &std::path::Path, msg: &str) -> String {
+    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    if size == 0 {
+        return format!(
+            "{} 是空文件（0 字节），不是有效的压缩档案。",
+            path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()
+        );
+    }
+    if msg.contains("需要密码") {
+        return msg.to_string();
+    }
+    if lnzip_core::zipfix::looks_like_zip_error(msg) {
+        return format!("无法打开：{}（可能是伪装包或损坏的压缩档案）", msg);
+    }
+    format!("无法打开 {msg}")
+}

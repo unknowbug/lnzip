@@ -18,6 +18,8 @@ type FnItemPath = unsafe extern "C" fn(*mut c_void, u32, *mut c_char, i32) -> i3
 type FnItemIsDir = unsafe extern "C" fn(*mut c_void, u32) -> i32;
 type FnItemSize = unsafe extern "C" fn(*mut c_void, u32) -> u64;
 type FnItemSymlink = unsafe extern "C" fn(*mut c_void, u32, *mut c_char, i32) -> i32;
+type FnItemU64 = unsafe extern "C" fn(*mut c_void, u32) -> u64;
+type FnItemU32 = unsafe extern "C" fn(*mut c_void, u32) -> u32;
 type PickPath = unsafe extern "C" fn(*mut c_void, u32) -> *mut c_char;
 type OnData = unsafe extern "C" fn(*mut c_void, u32, *const c_void, u32) -> u32;
 type FnExtract =
@@ -32,6 +34,10 @@ struct Api {
     item_is_dir: FnItemIsDir,
     item_size: FnItemSize,
     item_symlink: FnItemSymlink,
+    item_mtime: FnItemU64,
+    item_crc: FnItemU32,
+    item_packsize: FnItemU64,
+    item_attrib: FnItemU32,
     extract: FnExtract,
     close: FnClose,
 }
@@ -98,6 +104,10 @@ fn api() -> Result<&'static Api, String> {
                 item_is_dir: take!("lz_item_is_dir", FnItemIsDir),
                 item_size: take!("lz_item_size", FnItemSize),
                 item_symlink: take!("lz_item_symlink", FnItemSymlink),
+                item_mtime: take!("lz_item_mtime", FnItemU64),
+                item_crc: take!("lz_item_crc", FnItemU32),
+                item_packsize: take!("lz_item_packsize", FnItemU64),
+                item_attrib: take!("lz_item_attrib", FnItemU32),
                 extract: take!("lz_extract", FnExtract),
                 close: take!("lz_close", FnClose),
             };
@@ -129,6 +139,11 @@ pub struct Entry {
     pub size: u64,
     /// 非空 = 符号链接，内容是链接目标
     pub symlink: Option<String>,
+    /// FILETIME（100ns since 1601），0 表示未知
+    pub mtime: u64,
+    pub crc: u32,
+    pub pack_size: u64,
+    pub attrib: u32,
 }
 
 struct HandleGuard(*mut c_void, FnClose);
@@ -205,6 +220,10 @@ pub fn entries(archive: &Path, password: Option<&str>) -> Result<Vec<Entry>, Str
             is_dir: unsafe { (a.item_is_dir)(h.0, i) } != 0,
             size: unsafe { (a.item_size)(h.0, i) },
             symlink,
+            mtime: unsafe { (a.item_mtime)(h.0, i) },
+            crc: unsafe { (a.item_crc)(h.0, i) },
+            pack_size: unsafe { (a.item_packsize)(h.0, i) },
+            attrib: unsafe { (a.item_attrib)(h.0, i) },
         });
     }
     Ok(out)

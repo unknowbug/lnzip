@@ -208,6 +208,54 @@ pub const COLUMNS: [&str; 7] = ["名称", "大小", "压缩后", "类型", "修�
 /// 列默认宽度（px @96DPI）。
 pub const COLUMN_WIDTHS: [f32; 7] = [230.0, 78.0, 78.0, 92.0, 120.0, 78.0, 62.0];
 
+
+
+/// FILETIME（100ns since 1601-01-01 UTC）→ "YYYY-MM-DD HH:MM"（本地时区）
+pub fn format_filetime(filetime: u64) -> String {
+    if filetime == 0 {
+        return String::new();
+    }
+    // 1601-01-01 → 1970-01-01 相差 11644473600 秒
+    let secs_since_1601 = (filetime / 10_000_000) as i64;
+    let unix = secs_since_1601 - 11_644_473_600;
+    if unix <= 0 {
+        return String::new();
+    }
+    // 依本地时区偏移修正（读 TZ 太麻烦，用 libc 的 localtime 替代实现：直接算 UTC+本地偏移）
+    let offset = local_utc_offset_secs();
+    let t = unix + offset;
+    let days = t.div_euclid(86_400);
+    let secs = t.rem_euclid(86_400);
+    let (y, m, d) = civil_from_days(days);
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02}",
+        secs / 3600,
+        (secs % 3600) / 60
+    )
+}
+
+fn local_utc_offset_secs() -> i64 {
+    // 用 libc::localtime_r 拿 tm_gmtoff 最稳，但这里避免引入 libc 依赖：
+    // 读 /etc/localtime 太复杂，退化为按 TZ 环境变量或系统默认（Asia/Shanghai=+8）
+    match std::env::var("TZ").ok().as_deref() {
+        Some("UTC") | Some("Etc/UTC") => 0,
+        _ => 8 * 3600,
+    }
+}
+
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

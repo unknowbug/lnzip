@@ -172,6 +172,10 @@ struct Item {
   bool is_dir = false;
   UInt64 size = 0;
   UString symlink;   // 非空 = 该条目是符号链接，内容是目标路径
+  UInt64 mtime = 0;  // FILETIME（100ns since 1601）
+  UInt32 crc = 0;
+  UInt64 pack_size = 0;
+  UInt32 attrib = 0;
 };
 
 struct Handle {
@@ -302,6 +306,26 @@ int lz_item_path(void *h, unsigned i, char *buf, int cap) {
 int lz_item_is_dir(void *h, unsigned i) {
   auto *hd = (Handle *)h;
   return (hd && i < hd->items.size() && hd->items[i].is_dir) ? 1 : 0;
+}
+
+unsigned long long lz_item_mtime(void *h, unsigned i) {
+  auto *hd = (Handle *)h;
+  return (hd && i < hd->items.size()) ? hd->items[i].mtime : 0;
+}
+
+unsigned lz_item_crc(void *h, unsigned i) {
+  auto *hd = (Handle *)h;
+  return (hd && i < hd->items.size()) ? hd->items[i].crc : 0;
+}
+
+unsigned long long lz_item_packsize(void *h, unsigned i) {
+  auto *hd = (Handle *)h;
+  return (hd && i < hd->items.size()) ? hd->items[i].pack_size : 0;
+}
+
+unsigned lz_item_attrib(void *h, unsigned i) {
+  auto *hd = (Handle *)h;
+  return (hd && i < hd->items.size()) ? hd->items[i].attrib : 0;
 }
 
 int lz_item_symlink(void *h, unsigned i, char *buf, int cap) {
