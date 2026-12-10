@@ -570,8 +570,8 @@ impl App {
         // 用户填的解压目标 —— 等于每次普通解压先把目标目录整个删掉（事故根因）。
         let tool_dest = match &promote {
             Some(plan) => {
-                debug_assert_ne!(plan.stage, dest, "暂存目录不能等于解压目标");
-                let _ = std::fs::remove_dir_all(&plan.stage);
+                // 只清理**我们自己**在目标目录里建的 .lnzip-stage-<pid>
+                let _ = lnzip_core::safe_fs::remove_staging(&plan.stage, &dest);
                 let _ = std::fs::create_dir_all(&plan.stage);
                 plan.stage.clone()
             }
@@ -622,12 +622,12 @@ impl App {
                                     all = false;
                                 }
                             }
-                            let _ = std::fs::remove_dir_all(&stage);
+                            let _ = lnzip_core::safe_fs::remove_staging(&stage, &final_dest);
                             if !all {
                                 return Err("解压完成，但部分条目没能搬到目标目录".to_string());
                             }
                         } else {
-                            let _ = std::fs::remove_dir_all(&stage);
+                            let _ = lnzip_core::safe_fs::remove_staging(&stage, &final_dest);
                         }
                     }
                     code
@@ -973,12 +973,17 @@ impl App {
                     self.msg = "压缩完成".to_string();
                     let _ = used_password;
                     // 后置动作：压缩后删除源文件 / 测试压缩的文件
+                    // 「压缩后删除源文件」：只删**文件**，目录一律不删（防止误删整棵树）
+                    let mut skipped_dirs = 0usize;
                     for p in &add_post.delete_sources {
-                        let _ = if p.is_dir() {
-                            std::fs::remove_dir_all(p)
+                        if p.is_dir() {
+                            skipped_dirs += 1;
                         } else {
-                            std::fs::remove_file(p)
-                        };
+                            let _ = lnzip_core::safe_fs::remove_file_only(p);
+                        }
+                    }
+                    if skipped_dirs > 0 {
+                        self.msg = format!("压缩完成，{skipped_dirs} 个源目录未删除（只删文件）");
                     }
                     if !add_post.delete_sources.is_empty() {
                         self.msg = "压缩完成，已删除源文件".to_string();
@@ -1654,12 +1659,13 @@ impl App {
         }
         let mut err = 0;
         for r in &rows {
-            let res = if r.is_dir {
-                std::fs::remove_dir_all(&r.path)
+            // 删除命令走同一道闸门：目录删除只能由 safe_fs 执行（带路径护栏）
+            let ok = if r.is_dir {
+                lnzip_core::safe_fs::remove_user_selected(&r.path, true)
             } else {
-                std::fs::remove_file(&r.path)
+                lnzip_core::safe_fs::remove_file_only(&r.path)
             };
-            if res.is_err() {
+            if !ok {
                 err += 1;
             }
         }

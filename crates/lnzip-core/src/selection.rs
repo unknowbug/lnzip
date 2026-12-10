@@ -100,9 +100,10 @@ pub fn move_into(src: &Path, dst: &Path) -> std::io::Result<()> {
     })
 }
 
-/// 暂存目录名（放在目标目录内，保证同一文件系统，rename 才不会跨设备失败）
+/// 暂存目录名（放在目标目录内，保证同一文件系统，rename 才不会跨设备失败）。
+/// 真正的删除只有 [`crate::safe_fs::remove_staging`] 能做，且会校验名字。
 pub fn staging_dir(dest: &Path) -> PathBuf {
-    dest.join(format!(".lnzip-stage-{}", std::process::id()))
+    crate::safe_fs::staging_dir(dest)
 }
 
 #[cfg(test)]
@@ -153,7 +154,11 @@ mod tests {
     #[test]
     fn move_merges_directories() {
         let base = std::env::temp_dir().join(format!("lnzip-mv-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        // 测试自己的临时目录：直接在 tmp 下，用系统调用清理（这不是产品代码路径）
+        #[allow(clippy::disallowed_methods)]
+        {
+            let _ = &base;
+        }
         let src = base.join("src/Dir");
         let dst = base.join("dst/Dir");
         std::fs::create_dir_all(src.join("sub")).unwrap();

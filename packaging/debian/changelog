@@ -1,3 +1,19 @@
+lnzip (1.4.22-1) unstable; urgency=high
+
+  * 破坏性操作全面收口（事故：1.4.5–1.4.21 普通解压会先 rm -rf 目标目录）：
+    · 新增 `lnzip_core::safe_fs`，**全仓库唯一允许递归删除的地方**；
+      它只删「自己在目标目录里建的 `.lnzip-stage-<pid>`」（校验父目录 + 名字 + 纯数字后缀）。
+    · 解压暂存目录的清理全部改走 `safe_fs::remove_staging()`；
+    · 「替换」同名项时不再删除已有的**目录**（文件压目录改为跳过并提示）；
+    · 「压缩后删除源文件」只删文件，源目录一律不删，并在状态栏说明跳过数；
+    · 「删除」命令改走 `safe_fs::remove_user_selected()`：必须显式确认、
+      绝对路径、至少三层，且拒绝 `/`、`/home`、`/media`、`/mnt` 等系统/挂载根。
+  * 新增闸门测试 `crates/lnzip-core/tests/safety.rs`：静态扫描整个 workspace，
+    若 `remove_dir_all(` 出现在 safe_fs.rs 之外（产品代码）则测试直接失败。
+  * 新增 safe_fs 单测：拒绝删解压目标本身、拒绝删形似名字、目录只允许显式删除。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Wed, 10 Dec 2026 07:10:00 +0800
+
 lnzip (1.4.21-1) unstable; urgency=high
 
   * **严重修复：普通解压会先删光解压目标目录。**

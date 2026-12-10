@@ -386,6 +386,7 @@ pub fn draw_overwrite(
 
     if let Some(c) = choice {
         // 替换：先删掉挡路的那几项（用户已在对话框里看到会删哪些）
+        let mut skipped_dirs: Vec<std::path::PathBuf> = Vec::new();
         if c == 0 {
             for it in &d.items {
                 match it.kind {
@@ -393,7 +394,8 @@ pub fn draw_overwrite(
                         let _ = std::fs::remove_file(&it.path);
                     }
                     lnzip_core::collide::Kind::FileOverDir => {
-                        let _ = std::fs::remove_dir_all(&it.path);
+                        // 绝不用文件覆盖并删除已有目录：跳过，交给用户自己处理
+                        skipped_dirs.push(it.path.clone());
                     }
                     lnzip_core::collide::Kind::DirOverFile => {
                         let _ = std::fs::remove_file(&it.path);
