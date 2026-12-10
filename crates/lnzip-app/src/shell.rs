@@ -616,6 +616,17 @@ impl App {
     // ---------------------------------------------------------------
 
     fn draw_dialogs(&mut self, ctx: &egui::Context) {
+        // 先清掉占位空对话框：绘制循环用 `mem::replace(..., Dialog::None)` 占位，
+        // 一旦某帧中途出岔子（push 新对话框后又提前 return 等），栈里会残留
+        // 一个 Dialog::None —— 它会一直占着 `has_modal()`（快捷键全禁用），
+        // 遮挡层又把输入全吃掉：表现为「密码框粘贴不了、路径下拉一闪就没、
+        // 输入框打不进字」（用户实测）。
+        if self.dialogs.iter().any(|d| matches!(d, Dialog::None)) {
+            if std::env::var_os("LNZIP_DEBUG").is_some() {
+                eprintln!("[dialogs] 发现空对话框占位，已清理（栈深 {}）", self.dialogs.len());
+            }
+            self.dialogs.retain(|d| !matches!(d, Dialog::None));
+        }
         if self.dialogs.is_empty() {
             return;
         }

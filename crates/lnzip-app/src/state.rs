@@ -624,7 +624,7 @@ impl App {
 
     /// 顶层对话框
     pub fn has_modal(&self) -> bool {
-        !self.dialogs.is_empty()
+        self.dialogs.iter().any(|d| !matches!(d, Dialog::None))
     }
 
     pub fn push_dialog(&mut self, d: Dialog) {

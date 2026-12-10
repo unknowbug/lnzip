@@ -1,3 +1,12 @@
+lnzip (1.4.13-1) unstable; urgency=medium
+
+  * 修「密码管理器不能粘贴 / 路径下拉一闪就没 / 输入框打不进字」：
+    对话框栈里一旦残留 `Dialog::None` 占位，`has_modal()` 会一直为真
+    （快捷键禁用）且遮挡层吃掉所有输入。现在每帧绘制前清理空占位，
+    `has_modal()` 也只统计真实对话框。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Tue, 09 Dec 2026 23:30:00 +0800
+
 lnzip (1.4.12-1) unstable; urgency=medium
 
   * 解压目标默认值修正：**优先用上次的解压路径**（历史第一条），
