@@ -32,7 +32,11 @@ pub struct ExtractDialog {
 
 impl ExtractDialog {
     /// 命令行 `--extract <档案>`：不经列表直接给这个档案开解压对话框
-    pub fn build_for(archive: PathBuf, base: PathBuf, last_used: Option<String>) -> Self {
+    /// 右键「Lnzip 解压」/ `--extract <档案>`：**不看历史**，默认就是
+    /// 「档案所在目录/<档案名>」。这是与主窗口内解压框的明确分工：
+    /// 主窗口内（用户已在程序里操作过）默认上次路径；右键（从文件管理器进来）
+    /// 默认贴着这个档案自己的位置。
+    pub fn build_for(archive: PathBuf, base: PathBuf) -> Self {
         let stem = archive
             .file_stem()
             .map(|s| s.to_string_lossy().to_string())
@@ -40,11 +44,7 @@ impl ExtractDialog {
         // 默认目标 = 档案所在目录/<stem>，与 WinRAR 一致。
         // **不**按内容拍平：档案里存的是 `A269/…`，解到 `…/A269` 下就该得到
         // `…/A269/A269/…`（用户口径：那才是正确结构）。
-        // 默认目标：上次用过的解压路径（由调用方传入）；没有则「档案所在目录/<stem>」
-        let dest = match last_used {
-            Some(h) if !h.is_empty() => PathBuf::from(h),
-            _ => base.join(&stem),
-        };
+        let dest = base.join(&stem);
         let mut tree: Vec<(String, PathBuf)> = Vec::new();
         for (label, p) in [
             ("主目录", sys::home()),

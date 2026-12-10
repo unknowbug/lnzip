@@ -1484,8 +1484,8 @@ impl App {
             .parent()
             .map(|p| p.to_path_buf())
             .unwrap_or_else(|| self.cwd.clone());
-        let last = self.settings.extract_history.first().cloned();
-        let d = crate::dialogs_extract::ExtractDialog::build_for(archive, base, last);
+        // 右键解压：默认值是档案自己所在的目录/档案名，与历史无关
+        let d = crate::dialogs_extract::ExtractDialog::build_for(archive, base);
         self.push_dialog(Dialog::Extract(Box::new(d)));
     }
 

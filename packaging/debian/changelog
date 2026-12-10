@@ -1,3 +1,12 @@
+lnzip (1.5.1-1) unstable; urgency=medium
+
+  * 修右键解压的默认路径：`--extract`（右键「Lnzip 解压」）默认值回到
+    「档案所在目录/<档案名>」，不再带上一次的历史路径。规则明确为：
+    · 主窗口内解压框（已在程序里操作）→ 默认上次解压路径（历史第一条）；
+    · 右键 / `--extract`（从文件管理器进来）→ 默认贴着该档案自己的位置。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Wed, 10 Dec 2026 11:20:00 +0800
+
 lnzip (1.5.0-1) unstable; urgency=high
 
   * ⚠ 安全公告：v1.4.5 – v1.4.22 存在致命缺陷——普通解压会**先递归删除用户
