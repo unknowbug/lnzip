@@ -12,7 +12,7 @@ use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
 
 // ---- lib7z.so 的 C 接口 ---------------------------------------------------
-type FnOpen = unsafe extern "C" fn(*const c_char, *const c_char, *mut c_char, i32) -> *mut c_void;
+type FnOpen = unsafe extern "C" fn(*const c_char, *const c_char, *mut c_char, i32, *mut i32) -> *mut c_void;
 type FnCount = unsafe extern "C" fn(*mut c_void) -> u32;
 type FnItemPath = unsafe extern "C" fn(*mut c_void, u32, *mut c_char, i32) -> i32;
 type FnItemIsDir = unsafe extern "C" fn(*mut c_void, u32) -> i32;
@@ -190,12 +190,14 @@ fn open_archive(archive: &Path, password: Option<&str>) -> Result<(HandleGuard, 
         .filter(|p| !p.is_empty())
         .and_then(|p| CString::new(p).ok());
     let mut err = [0i8; 512];
+    let mut pw_needed: i32 = 0;
     let h = unsafe {
         (a.open)(
             cp.as_ptr(),
             cpw.as_ref().map(|c| c.as_ptr()).unwrap_or(std::ptr::null()),
             err.as_mut_ptr() as *mut c_char,
             err.len() as i32,
+            &mut pw_needed,
         )
     };
     if h.is_null() {
@@ -629,13 +631,16 @@ pub fn extract(plan: &Plan, progress: impl FnMut(u64) + 'static) -> Result<Repor
     Ok(ctx.report)
 }
 
+/// 需要口令时的统一错误文本（上层 `looks_like_password_error` 认这个口径）
+pub const NEED_PASSWORD: &str = "需要密码（口令错误或未提供）";
+
 /// 档案是否含加密条目 / 头部加密（读头部即可判断，不解码、不落盘、不耗时）。
 pub fn needs_password(archive: &Path) -> bool {
-    let Ok((h, a)) = open_archive(archive, None) else {
-        // 连打开都要口令（头部加密的 7z/RAR）→ 当然需要
-        return true;
-    };
-    unsafe { (a.archive_encrypted)(h.0) != 0 }
+    match open_archive(archive, None) {
+        Ok((h, a)) => unsafe { (a.archive_encrypted)(h.0) != 0 },
+        // 打开失败：只有"头部加密"才算需要口令，其他错误（损坏/格式不支持）不算
+        Err(e) => e == NEED_PASSWORD,
+    }
 }
 
 /// 试解一个条目验证口令（testMode，不写盘）。

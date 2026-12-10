@@ -89,6 +89,7 @@ class OpenCb Z7_final : public IArchiveOpenCallback,
   Z7_IFACES_IMP_UNK_2(IArchiveOpenCallback, ICryptoGetTextPassword)
  public:
   bool has_pw = false;
+  bool pw_asked = false;   // handler 索要过口令（= 头部加密）
   UString pw;
 };
 
@@ -96,7 +97,12 @@ Z7_COM7F_IMF(OpenCb::SetTotal(const UInt64 *, const UInt64 *)) { return S_OK; }
 Z7_COM7F_IMF(OpenCb::SetCompleted(const UInt64 *, const UInt64 *)) { return S_OK; }
 Z7_COM7F_IMF(OpenCb::CryptoGetTextPassword(BSTR *out)) {
   if (!out) return E_INVALIDARG;
-  if (!has_pw) return E_ABORT;
+  if (!has_pw) {
+    // 关键：这是"档案头部加密"的确证信号——7-Zip 在 Open 阶段就要口令。
+    pw_asked = true;
+    return E_ABORT;
+  }
+  pw_asked = true;
   return StringToBstr(pw, out);
 }
 
@@ -208,7 +214,7 @@ struct Handle {
 extern "C" {
 
 // 打开档案；成功返回句柄，失败返回 nullptr 并把原因写进 err
-void *lz_open(const char *path, const char *password, char *err, int err_cap) {
+void *lz_open(const char *path, const char *password, char *err, int err_cap, int *out_pw_needed) {
   auto *h = new Handle();
 
   CInFileStream *fs = new CInFileStream();
@@ -270,9 +276,15 @@ void *lz_open(const char *path, const char *password, char *err, int err_cap) {
               (unsigned)hr_open);
     if (hr_open == S_OK) h->archive = a;
   }
+  if (out_pw_needed) *out_pw_needed = ocb_spec->pw_asked ? 1 : 0;
   if (!h->archive) {
     delete h;
-    if (err && err_cap > 0) snprintf(err, (size_t)err_cap, "没有 handler 能打开（格式不支持或口令错误）");
+    if (err && err_cap > 0) {
+      if (ocb_spec->pw_asked)
+        snprintf(err, (size_t)err_cap, "需要口令（该档案头部加密）");
+      else
+        snprintf(err, (size_t)err_cap, "没有 handler 能打开（格式不支持或文件损坏）");
+    }
     return nullptr;
   }
 

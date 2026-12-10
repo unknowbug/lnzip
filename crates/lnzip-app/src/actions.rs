@@ -559,7 +559,7 @@ impl App {
 
         if !pw_ok {
             self.msg = "需要密码".to_string();
-            self.prompt_password(TaskKind::Extract, Some(archive.to_path_buf()));
+            self.prompt_password(TaskKind::Extract, Some(archive.to_path_buf()), false);
             return None;
         }
 
@@ -1108,7 +1108,8 @@ impl App {
                 };
                 match crate::failure::decide(&log, &ctx) {
                     crate::failure::Action::PromptPassword => {
-                        self.prompt_password(kind, archive_path.clone());
+                        let had = self.pw.session.is_some();
+                        self.prompt_password(kind, archive_path.clone(), had);
                     }
                     crate::failure::Action::TreatAsOk => {
                         self.unsupported_retries = 0;
@@ -1187,7 +1188,8 @@ impl App {
             }
             Err(e) => {
                 if looks_like_password_error(&e) {
-                    self.prompt_password(kind, archive_path.clone());
+                    let had = self.pw.session.is_some();
+                    self.prompt_password(kind, archive_path.clone(), had);
                 } else if lnzip_core::zipfix::looks_like_zip_error(&e)
                     && archive_path.is_some()
                     && self.try_zip_fix(kind, archive_path.clone(), &e)
@@ -1382,7 +1384,11 @@ impl App {
     }
 
     /// 需要口令：弹「输入密码」，并按任务类型带上重试范围
-    pub fn prompt_password(&mut self, kind: TaskKind, archive_path: Option<PathBuf>) {
+    /// 弹输入口令对话框。
+    ///
+    /// `retry_hint`：只有"上次输错了"才传 true，首次索要口令不该显示"指定的密码不正确"
+    /// （用户实测：第一次打开头部加密档案就报"不正确"，容易误解成软件搞错了）。
+    pub fn prompt_password(&mut self, kind: TaskKind, archive_path: Option<PathBuf>, retry_hint: bool) {
         let Some(ap) = archive_path else {
             self.msg = "需要密码".to_string();
             return;
@@ -1400,7 +1406,8 @@ impl App {
             }),
             _ => None,
         };
-        let mut dlg = crate::dialogs_password::EnterPassword::new(ap, retry, Some("指定的密码不正确".into()));
+        let hint = if retry_hint { Some("指定的密码不正确".into()) } else { None };
+        let mut dlg = crate::dialogs_password::EnterPassword::new(ap, retry, hint);
         dlg.show = self.settings.show_password;          // 记住上次的勾选
         dlg.save_to_manager = self.settings.save_password;
         self.push_dialog(Dialog::EnterPassword(Box::new(dlg)));
@@ -1785,8 +1792,9 @@ fn friendly_list_error(path: &std::path::Path, msg: &str) -> String {
             path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()
         );
     }
-    if msg.contains("需要密码") {
-        return msg.to_string();
+    // 头部加密档案：统一走"需要密码"口径，让上层弹口令框
+    if msg.contains("需要密码") || msg.contains("需要口令") {
+        return lnzip_core::sdk::NEED_PASSWORD.to_string();
     }
     if lnzip_core::zipfix::looks_like_zip_error(msg) {
         return format!("无法打开：{}（可能是伪装包或损坏的压缩档案）", msg);
