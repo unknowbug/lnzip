@@ -5,8 +5,9 @@
 [![Tests](https://img.shields.io/badge/tests-82%20passing-brightgreen.svg)](crates)
 
 **WinRAR 界面 1:1 复刻的归档管理器**：Rust + 自绘 Win32 classic 控件，压缩内核完全委托系统 `7z`
-（`/usr/bin/7z`）子进程**做压缩**；**解压走进程内 libarchive**（运行时 dlopen），
-条目路径由程序改写，因此"选中的目录作为解压根"不需要任何暂存与搬移。
+（`/usr/bin/7z`）子进程**做压缩**；**解压走 7-Zip 官方 SDK**（随包分发 `lib7z.so`，
+装到 `/usr/lib/lnzip/`），条目落盘路径由程序改写，因此"选中的目录作为解压根"
+不需要任何暂存与搬移。支持的格式即 7-Zip 26.06 本身（60 种，含 RAR5 / 加密 7z / ZIP-AES）。
 
 ## ⚠ 安全公告（务必先读）
 
@@ -270,7 +271,9 @@ bash scripts/audit.sh     # 单测 + clippy + 静态禁令（删除调用、默�
 
 * 删除能力只允许存在于 `safe_fs.rs`；产品代码里出现 `remove_*` 直接测试失败；
 * 解压默认目标只能由 `policy.rs::default_extract_dest` 计算，三个入口（主窗口 / 右键 / 解压到当前文件夹）共用一份规则；
-* 下拉列表只有 `popup_list` 一份实现；对话框栈只有 `draw_dialogs` 一条绘制路径。
+* 下拉列表只有 `popup_list` 一份实现；对话框栈只有 `draw_dialogs` 一条绘制路径；
+* 解压后端只有一条路：`lnzip_core::sdk`（7-Zip SDK）——不允许出现"先解到 A 再搬到 B"
+  或"7z/unrar 命令行兜底"，见 [docs/ARCHITECTURE-RULES.md](docs/ARCHITECTURE-RULES.md)。
 
 细节见 [docs/CHANGE-CHECKLIST.md](docs/CHANGE-CHECKLIST.md)（含每个语义的唯一出处表与事故账本）。
 

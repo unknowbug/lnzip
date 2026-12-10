@@ -10,7 +10,6 @@
 //! 7-Zip 本身只保留档案内原始路径，所以实现方式是：先解到暂存目录，
 //! 再把「去掉公共父级后的根」搬到目标目录。
 
-use std::path::Path;
 
 /// 选中条目的公共父目录（相对档案根的路径，不含结尾 `/`）
 ///
@@ -73,10 +72,6 @@ pub fn roots(names: &[String], anchor: &str) -> Vec<String> {
     out
 }
 
-/// 把 `src`（文件或目录）搬到 `dst`：目录合并、文件覆盖，**不删除用户数据**。
-pub fn move_into(src: &Path, dst: &Path) -> std::io::Result<()> {
-    crate::safe_fs::move_into(src, dst)
-}
 
 // 说明：本模块**不创建也不清理暂存目录**。提根是「就地解压 + 重命名」，
 // 全程不删除任何东西（产品不做删除）。
@@ -126,33 +121,4 @@ mod tests {
         assert_eq!(roots(&names, "p"), vec!["Dir".to_string()]);
     }
 
-    #[test]
-    fn move_merges_directories() {
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let base = std::env::temp_dir().join(format!("lnzip-mv-{}-{stamp}", std::process::id()));
-        // 测试自己的临时目录：直接在 tmp 下，用系统调用清理（这不是产品代码路径）
-        #[allow(clippy::disallowed_methods)]
-        {
-            let _ = &base;
-        }
-        let src = base.join("src/Dir");
-        let dst = base.join("dst/Dir");
-        std::fs::create_dir_all(src.join("sub")).unwrap();
-        std::fs::create_dir_all(dst.join("keep")).unwrap();
-        std::fs::write(src.join("a.txt"), b"a").unwrap();
-        std::fs::write(src.join("sub/b.txt"), b"b").unwrap();
-        std::fs::write(dst.join("keep/c.txt"), b"c").unwrap();
-
-        move_into(&src, &dst).unwrap();
-        assert!(dst.join("a.txt").is_file());
-        assert!(dst.join("sub/b.txt").is_file());
-        assert!(dst.join("keep/c.txt").is_file(), "目标里原有内容不能被删");
-        // 新策略：内容搬走后只留空目录，不做任何删除
-        assert!(!src.join("a.txt").exists());
-        assert!(!src.join("sub/b.txt").exists());
-        let _ = std::fs::remove_dir_all(&base);
-    }
 }

@@ -1,3 +1,19 @@
+lnzip (2.1.0-1) unstable; urgency=medium
+
+  * **解压后端换成 7-Zip 26.06 官方 SDK**（进程内，不再是 7z 命令行 / libarchive）：
+    · 随包分发私有 `lib7z.so`（装到 `/usr/lib/lnzip/`），由它解析 60 种格式；
+    · 通过 `ICompressCodecsInfo` 注入编解码器，**加密 7z（含加密头）、
+      加密 RAR5、ZIP-AES/ZipCrypto、tar.xz/bz2** 全部可解（实测矩阵见下）；
+    · 落盘路径由我们决定：`IArchiveExtractCallback::GetStream` 里按"提根后路径"
+      打开目标文件 → 没有暂存目录、没有搬移、没有删除；
+    · 删掉 libarchive 路径、`promote_plan`/搬移逻辑、以及 7z/unrar 命令行兜底。
+  * 新增架构铁律 `docs/ARCHITECTURE-RULES.md`：**禁止拿文件系统当草稿纸**，
+    由 `tests/architecture.rs::no_filesystem_as_scratchpad` 静态强制。
+  * 新增 `scripts/build-7zip.sh`：从 7-Zip 源码构建带接口层的单一 `lib7z.so`
+    （shim 与 7-Zip 编译进同一模块，避免跨模块释放 BSTR 导致的崩溃）。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Thu, 11 Dec 2026 02:30:00 +0800
+
 lnzip (2.0.1-1) unstable; urgency=medium
 
   * 按格式能力分流（实测 libarchive 3.7.4 的缺口）：

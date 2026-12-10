@@ -11,6 +11,11 @@ PKG="lnzip_${VER}-1_${ARCH}"
 OUT="$here/dist"
 STAGE="$here/target/deb/$PKG"
 
+echo "==> 构建解压后端 lib7z.so（7-Zip 26.06 + 接口层）"
+if [ ! -f vendor/7zip-build/lib7z.so ]; then
+  bash scripts/build-7zip.sh
+fi
+
 echo "==> 构建 release 二进制"
 cargo build --release --locked 2>/dev/null || cargo build --release
 
@@ -21,9 +26,11 @@ mkdir -p "$STAGE/DEBIAN" \
          "$STAGE/usr/share/applications" \
          "$STAGE/usr/share/doc/lnzip" \
          "$STAGE/usr/share/man/man1" \
-         "$STAGE/usr/share/icons/hicolor/scalable/apps"
+         "$STAGE/usr/share/icons/hicolor/scalable/apps" \
+         "$STAGE/usr/lib/lnzip"
 
 install -m 0755 target/release/lnzip "$STAGE/usr/bin/lnzip"
+install -m 0644 vendor/7zip-build/lib7z.so "$STAGE/usr/lib/lnzip/lib7z.so"
 install -m 0644 assets/lnzip.desktop        "$STAGE/usr/share/applications/lnzip.desktop"
 install -m 0644 assets/lnzip-extract.desktop "$STAGE/usr/share/applications/lnzip-extract.desktop"
 install -m 0644 assets/lnzip.svg             "$STAGE/usr/share/icons/hicolor/scalable/apps/lnzip.svg"

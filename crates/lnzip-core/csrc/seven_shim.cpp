@@ -12,10 +12,11 @@
 // 于是"选中目录作为解压根"只是路径改写：不解到别处、不搬移、不删除。
 // 这里只暴露 C ABI，Rust 侧用 unsafe extern 调用。
 
+#ifndef LZ_WITH_7ZIP_MODULE
 #include "CPP/Common/MyInitGuid.h"
+#endif
 #include "CPP/Common/MyWindows.h"
 #include "CPP/Windows/PropVariant.h"
-#include "CPP/Windows/DLL.h"
 #include "CPP/7zip/Archive/IArchive.h"
 #include "CPP/7zip/ICoder.h"
 #include "CPP/7zip/IPassword.h"
@@ -34,85 +35,51 @@ using namespace NWindows;
 
 namespace {
 
-// ---- lib7z.so 导出的符号 -------------------------------------------------
-typedef HRESULT (*Fn_CreateObject)(const GUID *, const GUID *, void **);
-typedef HRESULT (*Fn_GetNumberOfFormats)(UInt32 *);
-typedef HRESULT (*Fn_GetHandlerProperty2)(UInt32, PROPID, PROPVARIANT *);
-typedef HRESULT (*Fn_GetNumberOfMethods)(UInt32 *);
-typedef HRESULT (*Fn_GetMethodProperty)(UInt32, PROPID, PROPVARIANT *);
-typedef HRESULT (*Fn_CreateDecoder)(UInt32, const GUID *, void **);
-typedef HRESULT (*Fn_CreateEncoder)(UInt32, const GUID *, void **);
-
-struct Module {
-  NDLL::CLibrary lib;
-  Fn_CreateObject create_object = nullptr;
-  Fn_GetNumberOfFormats num_formats = nullptr;
-  Fn_GetHandlerProperty2 handler_prop = nullptr;
-  Fn_GetNumberOfMethods num_methods = nullptr;
-  Fn_GetMethodProperty method_prop = nullptr;
-  Fn_CreateDecoder create_decoder = nullptr;
-  Fn_CreateEncoder create_encoder = nullptr;
-
-  bool Load(const char *path) {
-    if (!lib.Load(path)) return false;
-    create_object = (Fn_CreateObject)(void *)::GetProcAddress(lib.Get_HMODULE(), "CreateObject");
-    num_formats = (Fn_GetNumberOfFormats)(void *)::GetProcAddress(lib.Get_HMODULE(), "GetNumberOfFormats");
-    handler_prop = (Fn_GetHandlerProperty2)(void *)::GetProcAddress(lib.Get_HMODULE(), "GetHandlerProperty2");
-    num_methods = (Fn_GetNumberOfMethods)(void *)::GetProcAddress(lib.Get_HMODULE(), "GetNumberOfMethods");
-    method_prop = (Fn_GetMethodProperty)(void *)::GetProcAddress(lib.Get_HMODULE(), "GetMethodProperty");
-    create_decoder = (Fn_CreateDecoder)(void *)::GetProcAddress(lib.Get_HMODULE(), "CreateDecoder");
-    create_encoder = (Fn_CreateEncoder)(void *)::GetProcAddress(lib.Get_HMODULE(), "CreateEncoder");
-    return create_object && num_formats && handler_prop;
-  }
-};
-
-Module &module() {
-  static Module m;
-  static bool tried = false;
-  if (!tried) {
-    tried = true;
-    // 顺序：环境变量指定 → 可执行文件旁边 → 系统
-    const char *cands[] = {nullptr, "lib7z.so", "/usr/lib/lnzip/lib7z.so", "lib7z.so.13", nullptr};
-    if (const char *env = getenv("LNZIP_7Z_LIB")) cands[0] = env;
-    for (const char *c : cands) {
-      if (c && m.Load(c)) break;
-    }
-  }
-  return m;
+// 与 7-Zip 编在同一模块内：直接调用它导出的 C 函数（ArchiveExports / CodecExports）
+extern "C" {
+HRESULT CreateObject(const GUID *clsid, const GUID *iid, void **out);
+HRESULT GetNumberOfFormats(UInt32 *numFormats);
+HRESULT GetHandlerProperty2(UInt32 index, PROPID propID, PROPVARIANT *value);
+HRESULT GetNumberOfMethods(UInt32 *numMethods);
+HRESULT GetMethodProperty(UInt32 index, PROPID propID, PROPVARIANT *value);
+HRESULT CreateDecoder(UInt32 index, const GUID *iid, void **coder);
+HRESULT CreateEncoder(UInt32 index, const GUID *iid, void **coder);
 }
 
 // ---- 把 lib7z.so 的编解码器包成 ICompressCodecsInfo ---------------------
 class CodecsInfo Z7_final : public ICompressCodecsInfo, public CMyUnknownImp {
   Z7_IFACES_IMP_UNK_1(ICompressCodecsInfo)
  public:
-  Module *m = nullptr;
 };
 
 Z7_COM7F_IMF(CodecsInfo::GetNumMethods(UInt32 *numMethods)) {
   if (!numMethods) return E_INVALIDARG;
   *numMethods = 0;
-  if (!m || !m->num_methods) return S_OK;
-  return m->num_methods(numMethods);
+  return GetNumberOfMethods(numMethods);
 }
 
 Z7_COM7F_IMF(CodecsInfo::GetProperty(UInt32 index, PROPID propID, PROPVARIANT *value)) {
   if (!value) return E_INVALIDARG;
-  if (!m || !m->method_prop) return E_NOTIMPL;
-  return m->method_prop(index, propID, value);
+  HRESULT hr = GetMethodProperty(index, propID, value);
+  if (getenv("LNZIP_DEBUG") && propID == 2 /*kID*/)
+    fprintf(stderr, "[lz] GetProperty(idx=%u, kID) -> 0x%08x\n", (unsigned)index, (unsigned)hr);
+  return hr;
 }
 
 Z7_COM7F_IMF(CodecsInfo::CreateDecoder(UInt32 index, const GUID *iid, void **coder)) {
   if (!coder) return E_INVALIDARG;
   *coder = nullptr;
-  if (!m || !m->create_decoder) return E_NOTIMPL;
-  return m->create_decoder(index, iid, coder);
+  HRESULT hr = CreateDecoder(index, iid, coder);
+  if (getenv("LNZIP_DEBUG"))
+    fprintf(stderr, "[lz] CreateDecoder(idx=%u) -> 0x%08x ptr=%p\n", (unsigned)index, (unsigned)hr,
+            *coder);
+  return hr;
 }
 
 Z7_COM7F_IMF(CodecsInfo::CreateEncoder(UInt32 index, const GUID *iid, void **coder)) {
   if (!coder) return E_INVALIDARG;
   *coder = nullptr;
-  if (!m || !m->create_encoder) return E_NOTIMPL;
-  return m->create_encoder(index, iid, coder);
+  return CreateEncoder(index, iid, coder);
 }
 
 // ---- 打开回调（含口令）--------------------------------------------------
@@ -137,7 +104,8 @@ Z7_COM7F_IMF(OpenCb::CryptoGetTextPassword(BSTR *out)) {
 class ExtractCb Z7_final : public IArchiveExtractCallback,
                            public ICryptoGetTextPassword,
                            public CMyUnknownImp {
-  Z7_IFACES_IMP_UNK_3(IArchiveExtractCallback, IProgress, ICryptoGetTextPassword)
+  Z7_IFACES_IMP_UNK_2(IArchiveExtractCallback, ICryptoGetTextPassword)
+  Z7_IFACE_COM7_IMP(IProgress)
  public:
   CMyComPtr<IInArchive> archive;
   CMyComPtr<ISequentialOutStream> out;
@@ -183,6 +151,7 @@ Z7_COM7F_IMF(ExtractCb::GetStream(UInt32 index, ISequentialOutStream **outStream
   if (!target || !*target) return S_OK;  // 跳过这个条目
   RustOutStream *spec = new RustOutStream();
   spec->cb = this;
+  spec->index = index;   // 缺这一行：所有条目都按 0 号写盘（一开始就踩了）
   CMyComPtr<ISequentialOutStream> stream(spec);
   out = stream;
   *outStream = out;
@@ -217,11 +186,6 @@ extern "C" {
 
 // 打开档案；成功返回句柄，失败返回 nullptr 并把原因写进 err
 void *lz_open(const char *path, const char *password, char *err, int err_cap) {
-  Module &m = module();
-  if (!m.create_object) {
-    if (err && err_cap > 0) snprintf(err, (size_t)err_cap, "找不到 lib7z.so");
-    return nullptr;
-  }
   auto *h = new Handle();
 
   CInFileStream *fs = new CInFileStream();
@@ -234,7 +198,6 @@ void *lz_open(const char *path, const char *password, char *err, int err_cap) {
   h->stream = fs;
 
   CodecsInfo *codecs_spec = new CodecsInfo();
-  codecs_spec->m = &m;
   CMyComPtr<ICompressCodecsInfo> codecs;
   codecs = (ICompressCodecsInfo *)codecs_spec;
   h->codecs_info = codecs;
@@ -247,21 +210,42 @@ void *lz_open(const char *path, const char *password, char *err, int err_cap) {
   }
 
   UInt32 nf = 0;
-  m.num_formats(&nf);
+  GetNumberOfFormats(&nf);
+  const bool dbg = getenv("LNZIP_DEBUG") != nullptr;
+  if (dbg) {
+    UInt32 nm = 0;
+    GetNumberOfMethods(&nm);
+    fprintf(stderr, "[lz] formats=%u methods=%u\n", (unsigned)nf, (unsigned)nm);
+  }
   for (UInt32 i = 0; i < nf && !h->archive; i++) {
     NCOM::CPropVariant cls;
-    if (m.handler_prop(i, NArchive::NHandlerPropID::kClassID, &cls) != S_OK) continue;
+    if (GetHandlerProperty2(i, NArchive::NHandlerPropID::kClassID, &cls) != S_OK) continue;
     if (cls.vt != VT_BSTR) continue;
     CMyComPtr<IInArchive> a;
-    if (m.create_object((const GUID *)cls.bstrVal, &IID_IInArchive, (void **)&a) != S_OK || !a)
-      continue;
+    HRESULT hr_create = CreateObject((const GUID *)cls.bstrVal, &IID_IInArchive, (void **)&a);
+    if (dbg) {
+      NCOM::CPropVariant nm2;
+      GetHandlerProperty2(i, NArchive::NHandlerPropID::kName, &nm2);
+      AString an;
+      if (nm2.vt == VT_BSTR) ConvertUnicodeToUTF8(UString(nm2.bstrVal), an);
+      fprintf(stderr, "[lz] handler[%u]=%s create=0x%08x\n", (unsigned)i, an.Ptr(), (unsigned)hr_create);
+    }
+    if (hr_create != S_OK || !a) continue;
     // 注入编解码器（handler 是"外部 codecs"编译的，必须给它提供者）
     CMyComPtr<ISetCompressCodecsInfo> set_info;
-    if (a.QueryInterface(IID_ISetCompressCodecsInfo, (void **)&set_info) == S_OK && set_info) {
-      set_info->SetCompressCodecsInfo(codecs);
-    }
+    HRESULT hr_qi = a.QueryInterface(IID_ISetCompressCodecsInfo, (void **)&set_info);
+    HRESULT hr_set = E_FAIL;
+    if (hr_qi == S_OK && set_info) hr_set = set_info->SetCompressCodecsInfo(codecs);
+    // 每个 handler 试开之前必须把流位置复位：上一个 handler 可能已读到 EOF
+    // （7-Zip 自己的 OpenArchive 也是这么做的）。少了这一句，除首个 handler 外
+    // 全部拿到 EOF 的流 → 统统返回 S_FALSE。
+    h->stream->Seek(0, STREAM_SEEK_SET, nullptr);
     const UInt64 scan = (UInt64)1 << 23;
-    if (a->Open(h->stream, &scan, ocb) == S_OK) h->archive = a;
+    HRESULT hr_open = a->Open(h->stream, &scan, ocb);
+    if (dbg)
+      fprintf(stderr, "[lz]   qi=0x%08x set=0x%08x open=0x%08x\n", (unsigned)hr_qi, (unsigned)hr_set,
+              (unsigned)hr_open);
+    if (hr_open == S_OK) h->archive = a;
   }
   if (!h->archive) {
     delete h;
@@ -269,20 +253,32 @@ void *lz_open(const char *path, const char *password, char *err, int err_cap) {
     return nullptr;
   }
 
+  if (getenv("LNZIP_DEBUG")) fprintf(stderr, "[lz] opened, enumerating\n");
   UInt32 cnt = 0;
   h->archive->GetNumberOfItems(&cnt);
+  if (getenv("LNZIP_DEBUG")) fprintf(stderr, "[lz] items=%u\n", (unsigned)cnt);
   h->items.resize(cnt);
   for (UInt32 i = 0; i < cnt; i++) {
+    const bool d2 = getenv("LNZIP_DEBUG") != nullptr;
+    if (d2 && i < 3) { fprintf(stderr, "[lz] item %u: path...", (unsigned)i); fflush(stderr); }
     Item &it = h->items[i];
     NCOM::CPropVariant p;
-    if (h->archive->GetProperty(i, kpidPath, &p) == S_OK && p.vt == VT_BSTR) it.path = p.bstrVal;
+    HRESULT hp = h->archive->GetProperty(i, kpidPath, &p);
+    if (d2 && i < 3) { fprintf(stderr, "hr=0x%08x vt=%u\n", (unsigned)hp, (unsigned)p.vt); fflush(stderr); }
+    if (hp == S_OK && p.vt == VT_BSTR) it.path = p.bstrVal;
     p.Clear();
-    if (h->archive->GetProperty(i, kpidIsDir, &p) == S_OK && p.vt == VT_BOOL)
-      it.is_dir = (p.boolVal != VARIANT_FALSE);
+    if (d2) { fprintf(stderr, "  isdir..."); fflush(stderr); }
+    HRESULT hi = h->archive->GetProperty(i, kpidIsDir, &p);
+    if (d2) { fprintf(stderr, "hr=0x%08x vt=%u\n", (unsigned)hi, (unsigned)p.vt); fflush(stderr); }
+    if (hi == S_OK && p.vt == VT_BOOL) it.is_dir = (p.boolVal != VARIANT_FALSE);
     p.Clear();
-    if (h->archive->GetProperty(i, kpidSize, &p) == S_OK && p.vt == VT_UI8)
-      it.size = p.uhVal.QuadPart;
+    if (d2) { fprintf(stderr, "  size..."); fflush(stderr); }
+    HRESULT hs = h->archive->GetProperty(i, kpidSize, &p);
+    if (d2) { fprintf(stderr, "hr=0x%08x vt=%u\n", (unsigned)hs, (unsigned)p.vt); fflush(stderr); }
+    if (hs == S_OK && p.vt == VT_UI8) it.size = p.uhVal.QuadPart;
+    if (d2) { fprintf(stderr, "  clear..."); fflush(stderr); }
     p.Clear();
+    if (d2) { fprintf(stderr, "ok\n"); fflush(stderr); }
   }
   return h;
 }
@@ -334,7 +330,10 @@ int lz_extract(void *h,
     spec->pw = UString(password);
   }
   const UInt32 n = (UInt32)hd->items.size();
-  HRESULT hr = hd->archive->Extract(nullptr, n, 0, cb);  // nullptr = 全部条目
+  // 7-Zip 要求显式的索引数组（传 nullptr 未定义）
+  std::vector<UInt32> indices(n);
+  for (UInt32 i = 0; i < n; i++) indices[i] = i;
+  HRESULT hr = hd->archive->Extract(indices.data(), n, 0, cb);
   spec->out.Release();
   if (hr != S_OK) {
     if (err && err_cap > 0) snprintf(err, (size_t)err_cap, "解压失败 hr=0x%08x", (unsigned)hr);

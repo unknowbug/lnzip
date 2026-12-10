@@ -520,12 +520,8 @@ impl App {
         names: Vec<String>,
         opts: ExtractOptions,
         open_after: bool,
-        backend: Backend,
+        _backend: Backend,
     ) {
-        let backend = match backend {
-            Backend::Auto => Self::pick_backend(&archive),
-            Backend::Rar => Backend::Rar,
-        };
         let Some(_seven) = self.seven.clone() else {
             self.message("Lnzip", "未找到 7z 命令。");
             return;
@@ -557,10 +553,18 @@ impl App {
         // 选中条目时：工具解到目标内的暂存子目录，成功后在**后台线程**里把
         // 去掉公共父级后的根搬上来（WinRAR 行为：选中项成为根）。
         // 以前这段是同步跑的，大档案一点确定就卡死 UI。
-        // 「选中条目提根」：解到**缓存里的暂存目录**，再把去掉公共父级后的根搬进目标。
-        // 暂存放在 ~/.cache/lnzip/stage-<pid>（我们自己的命名空间），
-        // 不在用户目标目录里留空父目录（曾经因此多出一个 `A277/`）。
-        // 进程内解压（libarchive）：路径由我们改写，不需要暂存、不搬移、不删除。
+        // 解压统一走 7-Zip SDK（进程内）：**路径由我们改写**，落盘由我们做。
+        // 因此没有暂存目录、没有搬移、没有删除——见 docs/ARCHITECTURE-RULES.md。
+        if !lnzip_core::sdk::available() {
+            self.message(
+                "Lnzip",
+                &format!(
+                    "找不到解压后端 lib7z.so：{}",
+                    lnzip_core::sdk::unavailable_reason()
+                ),
+            );
+            return;
+        }
         let policy = match opts.overwrite {
             lnzip_core::seven::Overwrite::Ask | lnzip_core::seven::Overwrite::Overwrite => {
                 lnzip_core::safe_fs::Existing::Replace
@@ -568,8 +572,7 @@ impl App {
             lnzip_core::seven::Overwrite::Skip => lnzip_core::safe_fs::Existing::Skip,
             lnzip_core::seven::Overwrite::Rename => lnzip_core::safe_fs::Existing::Rename,
         };
-        let use_unrar = backend == Backend::Rar;
-        let total_bytes = lnzip_core::extract::entries(&archive)
+        let total_bytes = lnzip_core::sdk::entries(&archive, opts.password.as_deref())
             .map(|v| v.iter().map(|e| e.size).sum::<u64>())
             .unwrap_or(0);
         let dest2 = dest.clone();
@@ -585,119 +588,22 @@ impl App {
             Some(archive.clone()),
             if open_after { Some(dest.clone()) } else { None },
             move |_seven: SevenZip, cancel: Arc<AtomicBool>, tx: Sender<TaskEvent>| {
-                if use_unrar {
-                    // RAR 仍走 unrar（v6 方法 libarchive 支持不全）
-                    let cb_tx = tx.clone();
-                    let run = move |e: Event| match e {
-                        Event::Percent(p) => {
-                            let _ = cb_tx.send(TaskEvent::Percent(p));
-                        }
-                        Event::Item(i) => {
-                            let _ = cb_tx.send(TaskEvent::Item(i));
-                        }
-                        Event::Log(l) => {
-                            let _ = cb_tx.send(TaskEvent::Log(l));
-                        }
-                    };
-                    let r = lnzip_core::rarfallback::extract(
-                        &archive2,
-                        &dest2,
-                        &names2,
-                        pw2.as_deref(),
-                        &cancel,
-                        run,
-                    );
-                    let _ = tx.send(TaskEvent::Done(r.map_err(|e| e.to_string())));
-                    return;
-                }
-                let plan = lnzip_core::extract::Plan {
+                let ptx = tx.clone();
+                let total_b = total_bytes.max(1);
+                let plan = lnzip_core::sdk::Plan {
                     archive: &archive2,
-                    dest: &dest2,
                     selection: &names2,
+                    dest: &dest2,
                     password: pw2.as_deref(),
                     existing: policy,
                 };
-                let ptx = tx.clone();
-                let total_b = total_bytes.max(1);
-                let r = lnzip_core::extract::extract(&plan, move |n| {
+                let r = lnzip_core::sdk::extract(&plan, move |n| {
+                    if cancel.load(Ordering::SeqCst) {
+                        return;
+                    }
                     let pct = ((n as f64 / total_b as f64) * 100.0).min(100.0) as u32;
                     let _ = ptx.send(TaskEvent::Percent(pct));
                 });
-                // libarchive 不支持（加密 7z / 加密头 / 分卷…）→ 回落 7z / unrar 后端。
-                // 回落路径用**我们自己的缓存暂存**，搬完清理也只清这个目录。
-                if let Err(lnzip_core::extract::Error::Unsupported(reason)) = &r {
-                    let _ = tx.send(TaskEvent::Log(format!("改用 7z/unrar 解压：{reason}")));
-                    let stage = lnzip_core::safe_fs::fallback_stage();
-                    let _ = lnzip_core::safe_fs::clean_fallback_stage(&stage);
-                    let _ = std::fs::create_dir_all(&stage);
-                    let ok = if lnzip_core::rarfallback::looks_like_rar(&archive2)
-                        && lnzip_core::rarfallback::locate().is_some()
-                    {
-                        let cb_tx = tx.clone();
-                        let run = move |e: Event| match e {
-                            Event::Percent(p) => {
-                                let _ = cb_tx.send(TaskEvent::Percent(p));
-                            }
-                            Event::Item(i) => {
-                                let _ = cb_tx.send(TaskEvent::Item(i));
-                            }
-                            Event::Log(l) => {
-                                let _ = cb_tx.send(TaskEvent::Log(l));
-                            }
-                        };
-                        lnzip_core::rarfallback::extract(
-                            &archive2,
-                            &stage,
-                            &names2,
-                            pw2.as_deref(),
-                            &cancel,
-                            run,
-                        )
-                        .is_ok()
-                    } else {
-                        let opts2 = lnzip_core::seven::ExtractOptions {
-                            password: pw2.clone(),
-                            ..Default::default()
-                        };
-                        let seven = lnzip_core::seven::SevenZip::locate();
-                        match seven {
-                            Some(sz) => {
-                                let cb_tx = tx.clone();
-                                let run = move |e: Event| match e {
-                                    Event::Percent(p) => {
-                                        let _ = cb_tx.send(TaskEvent::Percent(p));
-                                    }
-                                    Event::Item(i) => {
-                                        let _ = cb_tx.send(TaskEvent::Item(i));
-                                    }
-                                    Event::Log(l) => {
-                                        let _ = cb_tx.send(TaskEvent::Log(l));
-                                    }
-                                };
-                                sz.extract(&archive2, &stage, &names2, &opts2, &cancel, run).is_ok()
-                            }
-                            None => false,
-                        }
-                    };
-                    if ok {
-                        // 提根 + 搬移（只读源、只写目标；冲突按策略）
-                        let anchor = lnzip_core::selection::anchor(&names2);
-                        let roots = lnzip_core::selection::roots(&names2, &anchor);
-                        for root in roots {
-                            let from = stage.join(anchor.trim_matches('/')).join(&root);
-                            let to = dest2.join(&root);
-                            if from.exists() {
-                                let _ = lnzip_core::safe_fs::move_into_with(&from, &to, policy);
-                            }
-                        }
-                        let _ = lnzip_core::safe_fs::clean_fallback_stage(&stage);
-                        let _ = tx.send(TaskEvent::Done(Ok(0)));
-                    } else {
-                        let _ = lnzip_core::safe_fs::clean_fallback_stage(&stage);
-                        let _ = tx.send(TaskEvent::Done(Err("解压失败（7z/unrar 回落也失败）".into())));
-                    }
-                    return;
-                }
                 match r {
                     Ok(rep) => {
                         let _ = tx.send(TaskEvent::Log(format!(
@@ -707,14 +613,11 @@ impl App {
                         let _ = tx.send(TaskEvent::Done(Ok(0)));
                     }
                     Err(e) => {
-                        let _ = tx.send(TaskEvent::Done(Err(e.to_string())));
+                        let _ = tx.send(TaskEvent::Done(Err(e)));
                     }
                 }
             },
         );
-        if let Some(t) = &mut self.task {
-            t.ext_tool = use_unrar.then(|| "unrar".to_string());
-        }
     }
 
     pub fn spawn_add(&mut self, archive: PathBuf, sources: Vec<PathBuf>, opts: AddOptions) {

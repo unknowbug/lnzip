@@ -6,8 +6,7 @@ pub mod zipfix;
 pub mod collide;
 pub mod zipmethod;
 pub mod rarfallback;
-pub mod extract;
-pub mod la;
+pub mod sdk;
 pub mod safe_fs;
 pub mod selection;
 

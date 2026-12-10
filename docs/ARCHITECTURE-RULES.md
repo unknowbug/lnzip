@@ -44,8 +44,9 @@
 解析（谁读懂压缩格式）与落盘（往哪写）必须分离：
 
 ```
-解析：lib7z.so（7-Zip 26.06）→ 逐条目回调
-落盘：我们 → 打开目标文件写入
+解析：vendor/7zip-build/lib7z.so（7-Zip 26.06 + csrc/seven_shim.cpp）
+      → GetStream() 逐条目回调
+落盘：lnzip_core::sdk → 按"提根后路径"打开目标文件写入
 ```
 
 不允许出现"先解到 A 再搬到 B"的任何形态；不允许出现"7z/unrar 命令行兜底"来绕过这条
