@@ -12,6 +12,9 @@ use crate::state::{App, Dialog};
 /// 当前对话框实例的代次：用来让对话框内部的临时状态（如下拉展开标记）
 /// 不跨实例残留——否则「展开下拉 → 取消 → 重新打开」会把展开状态带回来，
 /// 盖住对话框，看起来像「点什么都点不了」。
+/// 对话框标题条高度（供拖动命中用）
+pub const DLG_CAPTION_H: f32 = 22.0;
+
 pub fn dlg_gen(ctx: &egui::Context) -> u32 {
     ctx.data(|d| d.get_temp::<u32>(egui::Id::unique("dlg-gen")).unwrap_or(0))
 }
@@ -22,6 +25,20 @@ pub fn set_frameless(ctx: &egui::Context, on: bool) {
 
 fn frameless(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("dlg-frameless")).unwrap_or(false))
+}
+
+/// 当前对话框的拖动偏移（每个对话框实例独立，按代次区分）
+pub fn dlg_offset(ctx: &egui::Context) -> egui::Vec2 {
+    let gen = dlg_gen(ctx);
+    ctx.data(|d| d.get_temp::<egui::Vec2>(egui::Id::unique(("dlg-off", gen))))
+        .unwrap_or(egui::Vec2::ZERO)
+}
+
+pub fn add_dlg_offset(ctx: &egui::Context, delta: egui::Vec2) {
+    let gen = dlg_gen(ctx);
+    let id = egui::Id::unique(("dlg-off", gen));
+    let cur = ctx.data(|d| d.get_temp::<egui::Vec2>(id)).unwrap_or(egui::Vec2::ZERO);
+    ctx.data_mut(|d| d.insert_temp(id, cur + delta));
 }
 
 pub fn frame(ui: &mut Ui, rect: Rect, title: &str) -> (Rect, bool) {

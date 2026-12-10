@@ -727,10 +727,16 @@ impl App {
             let mut size = dlg.size();
             size.x = size.x.min(full.width() - 8.0).max(200.0);
             size.y = size.y.min(full.height() - 8.0).max(120.0);
-            let off = (n - 1 - i) as f32 * 18.0;
+            let stack_off = (n - 1 - i) as f32 * 18.0;
+            // 用户拖动标题条产生的偏移（每个对话框实例独立）
+            let drag_off = if is_top {
+                crate::dialogs::dlg_offset(ctx)
+            } else {
+                egui::Vec2::ZERO
+            };
             let pos = pos2(
-                full.center().x - size.x / 2.0 + off,
-                full.center().y - size.y / 2.0 + off,
+                full.center().x - size.x / 2.0 + stack_off + drag_off.x,
+                full.center().y - size.y / 2.0 + stack_off + drag_off.y,
             );
             // 夹进窗口：窗口被缩小时对话框（连同底部按钮）不能跑到窗外，
             // 否则按钮点不到，只能 Esc。
@@ -739,6 +745,34 @@ impl App {
                 pos.y.clamp(full.top(), (full.bottom() - size.y).max(full.top())),
             );
             let rect = Rect::from_min_size(clamped, size);
+
+            // 拖动对话框标题条移动它（WinRAR 里对话框是真窗口，标题栏可拖；
+            // 我们是主窗口内的伪窗口，因此在这里用指针状态自己实现）。
+            if is_top {
+                let did = egui::Id::unique(("dlg-drag-active", self.dialog_gen));
+                let (pressed, down, ptr, delta) = ctx.input(|i| {
+                    (
+                        i.pointer.primary_pressed(),
+                        i.pointer.primary_down(),
+                        i.pointer.interact_pos(),
+                        i.pointer.delta(),
+                    )
+                });
+                let cap = Rect::from_min_size(
+                    rect.min,
+                    vec2(rect.width(), crate::dialogs::DLG_CAPTION_H),
+                );
+                let on_close = ptr.map(|p| p.x > rect.right() - 34.0).unwrap_or(true);
+                if pressed && ptr.map(|p| cap.contains(p) && !on_close).unwrap_or(false) {
+                    ctx.data_mut(|d| d.insert_temp(did, true));
+                }
+                let active: bool = ctx.data(|d| d.get_temp(did).unwrap_or(false));
+                if !down {
+                    ctx.data_mut(|d| d.remove_temp::<bool>(did));
+                } else if active && delta != egui::Vec2::ZERO {
+                    crate::dialogs::add_dlg_offset(ctx, delta);
+                }
+            }
             if is_top && !self.compact {
                 // 点击遮罩区不传递到下层
                 // 只挡标题栏以下的部分：标题栏要留给拖动，否则进度框一开
