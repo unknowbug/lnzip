@@ -1,3 +1,11 @@
+lnzip (1.4.9-1) unstable; urgency=medium
+
+  * 解压目标历史：容量 10 → **20** 条（`[Settings] extract_hist=`，最新在前）。
+  * 焦点在目标路径框时可用**滚轮切换历史**（向上=更早，向下=更新）。
+  * 历史下拉最多显示 12 条。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Tue, 09 Dec 2026 20:20:00 +0800
+
 lnzip (1.4.8-1) unstable; urgency=medium
 
   * 解压目标的历史下拉**弹出列表对齐输入框左边界**、宽度覆盖整行（输入框 + 箭头），

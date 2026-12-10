@@ -153,6 +153,28 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut ExtractDialog, rect: Rec
         // 历史下拉：复用已验证可用的 combo_box（自绘箭头，不依赖字体字形）
         let arrow = Rect::from_min_size(pos2(e0.right(), e0.top()), vec2(20.0, 20.0));
         let hist: Vec<String> = app.settings.extract_history.clone();
+        // 焦点在路径框时，滚轮切换历史（向上=更早，向下=更新）
+        if !hist.is_empty()
+            && ui.rect_contains_pointer(e0)
+            && ui.input(|i| i.pointer.hover_pos()).is_some()
+        {
+            let dy = ui.input(|i| i.smooth_scroll_delta.y);
+            if dy.abs() > 1.0 {
+                let cur = hist.iter().position(|h| h == &d.dest);
+                let next = match cur {
+                    None => 0,
+                    Some(i) => {
+                        if dy > 0.0 {
+                            // 向上滚：往更早的历史走
+                            (i + 1).min(hist.len() - 1)
+                        } else {
+                            i.saturating_sub(1)
+                        }
+                    }
+                };
+                d.dest = hist[next].clone();
+            }
+        }
         if !hist.is_empty() {
             let cur = hist.iter().position(|h| h == &d.dest).unwrap_or(0);
             // 列表对齐输入框左边界、宽度覆盖整行（输入框 + 箭头），与 WinRAR 一致

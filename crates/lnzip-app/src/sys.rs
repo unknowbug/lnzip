@@ -525,7 +525,7 @@ impl Settings {
         out.push_str(&format!("extract_overwrite={}\n", self.extract_overwrite));
         out.push_str(&format!("pos={:.0},{:.0}\n", self.pos[0], self.pos[1]));
         out.push_str(&format!("pos_set={}\n", self.pos_set as u8));
-        for h in self.extract_history.iter().take(10) {
+        for h in self.extract_history.iter().take(20) {
             out.push_str(&format!("extract_hist={h}\n"));
         }
         out.push_str(&format!("pos_compact={:.0},{:.0}\n", self.pos_compact[0], self.pos_compact[1]));

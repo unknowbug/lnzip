@@ -548,7 +548,7 @@ impl App {
             let d = dest.display().to_string();
             self.settings.extract_history.retain(|x| x != &d);
             self.settings.extract_history.insert(0, d);
-            self.settings.extract_history.truncate(10);
+            self.settings.extract_history.truncate(20);
             let cfg = crate::sys::config_path();
             self.settings.save(&cfg);
         }
