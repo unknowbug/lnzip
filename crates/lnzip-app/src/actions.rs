@@ -31,11 +31,14 @@ impl App {
         if let Some(ar) = &self.archive {
             self.rows = ar.rows();
         } else {
-            let (rows, err) = sys::fs_rows(&self.cwd);
+            let (mut rows2, err) = sys::fs_rows(&self.cwd);
             if let Some(e) = err {
                 self.msg = e;
             }
-            self.rows = rows;
+            // 文件浏览器同样加「..」行（archive 为 None，所以 file_rows 只补这一行）
+            let mut with_parent = self.file_rows();
+            with_parent.append(&mut rows2);
+            self.rows = with_parent;
             self.free_space = free_space(&self.cwd);
         }
         self.sort_rows();
@@ -50,14 +53,43 @@ impl App {
         let key = self.list.sort_key;
         let asc = self.list.sort_asc;
         let dirs_first = self.settings.dirs_first;
-        self.rows.sort_by(|a, b| cmp_rows(a, b, key, asc, dirs_first));
+        // 「..」行永远排第一，且不参与排序键
+        let (mut parents, mut rest): (Vec<_>, Vec<_>) = self.rows.drain(..).partition(|r| r.parent);
+        rest.sort_by(|a, b| cmp_rows(a, b, key, asc, dirs_first));
         if let Some(f) = &self.filter {
             let f = f.to_lowercase();
-            self.rows.retain(|r| r.name.to_lowercase().contains(&f));
+            rest.retain(|r| r.name.to_lowercase().contains(&f));
         }
+        self.rows.append(&mut parents);
+        self.rows.append(&mut rest);
     }
 
     /// 当前路径显示文本（标题栏 / 导航栏）
+    /// 文件浏览器列表（含合成的「..」返回上级行）
+    pub fn file_rows(&self) -> Vec<Row> {
+        let mut out = Vec::new();
+        if self.archive.is_none() {
+            if let Some(up) = self.cwd.parent() {
+                out.push(Row {
+                    name: "..".to_string(),
+                    path: up.to_path_buf(),
+                    entry: String::new(),
+                    is_dir: true,
+                    size: 0,
+                    size_known: false,
+                    packed: 0,
+                    packed_known: false,
+                    kind: "文件夹".to_string(),
+                    modified: String::new(),
+                    crc: String::new(),
+                    attrs: "D....".to_string(),
+                    parent: true,
+                });
+            }
+        }
+        out
+    }
+
     pub fn location_label(&self) -> String {
         match &self.archive {
             Some(a) => a.display_path(),
@@ -117,8 +149,14 @@ impl App {
         }
     }
 
+    /// 选中的行（**不含**合成的「..」行：它不是真实对象）
     pub fn selected_rows(&self) -> Vec<Row> {
-        self.list.sel.iter().filter_map(|&i| self.rows.get(i).cloned()).collect()
+        self.list
+            .sel
+            .iter()
+            .filter_map(|&i| self.rows.get(i).cloned())
+            .filter(|r| !r.parent)
+            .collect()
     }
 
 
@@ -176,6 +214,11 @@ impl App {
     /// 打开某一行（双击 / 回车）
     pub fn open_row(&mut self, i: usize) {
         let Some(row) = self.rows.get(i).cloned() else { return };
+        if row.parent {
+            // 「..」：档案内退 prefix / 浏览器退到上级目录
+            self.go_up();
+            return;
+        }
         if self.archive.is_some() {
             if row.is_dir {
                 if let Some(ar) = &mut self.archive {
@@ -475,6 +518,13 @@ impl App {
         // 只有非 RAR 才用「列目录成功」当作口令正确的依据——RAR 头部常常不加密，
         // 列目录成功不代表口令对，口令交给解压自身判断。
         let mut pw_ok = is_rar;
+        // 已打开的档案直接复用内存里的条目表（UI 线程上不再同步解析大档案）
+        if let Some(ar) = self.archive.as_ref().filter(|a| a.path == archive) {
+            listed = ar.entries.iter().map(|e| (e.name.clone(), e.is_dir)).collect();
+            pw_ok = true;
+        }
+        let listed_ready = !listed.is_empty();
+        if !listed_ready {
         match lnzip_core::sdk::entries(archive, opts.password.as_deref()) {
             Ok(v) => {
                 listed = v.into_iter().map(|e| (e.path, e.is_dir)).collect();
@@ -485,6 +535,7 @@ impl App {
                     pw_ok = false;
                 }
             }
+        }
         }
 
         if !pw_ok {

@@ -273,6 +273,7 @@ pub fn fs_rows(dir: &Path) -> (Vec<Row>, Option<String>) {
             modified: format_modified(&mtime_string(&md)),
             crc: String::new(),
             attrs: attrs_dos(is_dir, readonly, hidden, false, true),
+            parent: false,
         });
     }
     (rows, None)

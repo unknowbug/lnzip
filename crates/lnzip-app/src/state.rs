@@ -32,6 +32,8 @@ pub struct Row {
     pub modified: String,
     pub crc: String,
     pub attrs: String,
+    /// true = 合成出来的「..」行（返回上级），不参与选中/解压等操作
+    pub parent: bool,
 }
 
 impl Row {
@@ -173,13 +175,41 @@ impl ArchiveView {
                         kind: lnzip_core::model::kind_label(rest, false, true),
                         modified: lnzip_core::model::format_modified(&e.modified),
                         crc: e.crc.clone(),
-                        attrs: "..A..".into(),
+                        parent: false,
+                attrs: "..A..".into(),
                     });
                 }
             }
         }
 
-        let mut out: Vec<Row> = dirs
+        let mut out: Vec<Row> = Vec::new();
+        {
+            // 档案内「..」：非根时返回上一层（prefix 去掉最后一级），
+            // 根目录时 go_up() 会退出档案回到所在文件夹——与 WinRAR 一致
+            let _ = &self.prefix;
+            let up = self
+                .prefix
+                .trim_end_matches('/')
+                .rsplit_once('/')
+                .map(|(head, _)| format!("{head}/"))
+                .unwrap_or_default();
+            out.push(Row {
+                name: "..".to_string(),
+                path: self.path.clone(),
+                entry: up,
+                is_dir: true,
+                size: 0,
+                size_known: false,
+                packed: 0,
+                packed_known: false,
+                kind: "文件夹".to_string(),
+                modified: String::new(),
+                crc: String::new(),
+                attrs: "D....".to_string(),
+                parent: true,
+            });
+        }
+        let dir_rows: Vec<Row> = dirs
             .into_iter()
             .map(|(name, modified)| Row {
                 name: name.clone(),
@@ -193,9 +223,11 @@ impl ArchiveView {
                 kind: "文件夹".into(),
                 modified,
                 crc: String::new(),
+                parent: false,
                 attrs: "D....".into(),
             })
             .collect();
+        out.extend(dir_rows);
         out.append(&mut files);
         out
     }

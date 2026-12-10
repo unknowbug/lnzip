@@ -133,6 +133,39 @@ fn header_area(area: Rect) -> Rect {
     Rect::from_min_size(area.min, vec2(area.width(), HEADER_H))
 }
 
+/// 按列内容算自适应宽度（表头标题 + 所有行里最宽的那个 + 内边距）
+fn fit_col_width(ui: &mut Ui, col: usize, rows: &[ListRow]) -> f32 {
+    let f = font();
+    let mut widest = text_width(ui, COLUMNS[col], f.clone());
+    for r in rows {
+        let text = match col {
+            0 => r.name.clone(),
+            1 => {
+                if r.size_known {
+                    format_bytes_grouped(r.size)
+                } else {
+                    String::new()
+                }
+            }
+            2 => {
+                if r.packed_known {
+                    format_bytes_grouped(r.packed)
+                } else {
+                    String::new()
+                }
+            }
+            3 => r.kind.clone(),
+            4 => r.modified.clone(),
+            5 => r.crc.clone(),
+            _ => r.attrs.clone(),
+        };
+        if !text.is_empty() {
+            widest = widest.max(text_width(ui, &text, f.clone()));
+        }
+    }
+    (widest + 18.0).clamp(40.0, 900.0)
+}
+
 fn list_details(ui: &mut Ui, area: Rect, rows: &[ListRow], st: &mut ListState, out: &mut ListOut) {
     let head = header_area(area);
     let body = Rect::from_min_max(pos2(area.left(), area.top() + HEADER_H), area.max);
@@ -146,6 +179,28 @@ fn list_details(ui: &mut Ui, area: Rect, rows: &[ListRow], st: &mut ListState, o
     for (i, title) in COLUMNS.iter().enumerate() {
         let w = if i == 6 { (head.width() - sb_w - col_x(&st.cols, 6)).max(40.0) } else { st.cols[i] };
         let cr = Rect::from_min_size(pos2(x, head.top()), vec2(w, head.height() - 2.0));
+        // ---- 列分隔线：只在 ±3px 内可拖动 / 双击自适应 ----
+        let mut sep_hover = false;
+        if i > 0 {
+            let sep = Rect::from_min_max(
+                pos2(x - 3.0, head.top() + 1.0),
+                pos2(x + 3.0, head.bottom() - 2.0),
+            );
+            let sid = ui.make_persistent_id(("hdr-sep", i));
+            let sresp = ui.interact(sep, sid, Sense::click_and_drag());
+            sep_hover = sresp.hovered() || sresp.dragged();
+            if sep_hover {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            if sresp.double_clicked() {
+                // 双击分隔线 = 按内容自适应前一列宽度
+                st.cols[i - 1] = fit_col_width(ui, i - 1, rows);
+                out.cols_changed = true;
+            } else if sresp.dragged() {
+                st.cols[i - 1] = (st.cols[i - 1] + sresp.drag_delta().x).clamp(40.0, 900.0);
+                out.cols_changed = true;
+            }
+        }
         // 分隔线
         if i > 0 {
             crate::widgets::vline(&hp, x, head.top() + 2.0, head.bottom() - 3.0, SHADOW);
@@ -176,10 +231,10 @@ fn list_details(ui: &mut Ui, area: Rect, rows: &[ListRow], st: &mut ListState, o
                 ));
             }
         }
-        // 点击排序 / 拖拽列宽
+        // 标题点击只负责排序（原来整格都能拖动列宽，导致"随便一拖列就变宽"）
         let id = ui.make_persistent_id(("hdr", i));
-        let resp = ui.interact(cr, id, Sense::click_and_drag());
-        if resp.clicked() {
+        let resp = ui.interact(cr, id, Sense::click());
+        if resp.clicked() && !sep_hover {
             let key = SortKey::from_index(i);
             if st.sort_key == key {
                 st.sort_asc = !st.sort_asc;
@@ -188,13 +243,6 @@ fn list_details(ui: &mut Ui, area: Rect, rows: &[ListRow], st: &mut ListState, o
                 st.sort_asc = true;
             }
             out.sort_changed = true;
-        }
-        if resp.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-        }
-        if resp.dragged() && i < 6 {
-            st.cols[i] = (st.cols[i] + resp.drag_delta().x).clamp(40.0, 900.0);
-            out.cols_changed = true;
         }
         x += w;
         if x > head.right() {
