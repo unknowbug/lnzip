@@ -83,6 +83,19 @@ Z7_COM7F_IMF(CodecsInfo::CreateEncoder(UInt32 index, const GUID *iid, void **cod
 }
 
 // ---- 打开回调（含口令）--------------------------------------------------
+
+// 口令从 Rust 侧传来是 **UTF-8**。7-Zip 的 UString(const char*) 是逐字节转 wchar
+// （Latin-1 语义），中文口令会被拆成多字符 → 口令永远不对（用户实测：
+// 口令"唯ai雪莉酒"系统解压能开，我们一直报密码错误）。
+static UString PwFromUtf8(const char *password) {
+  AString a(password);     // AString 支持从 const char* 构造（逐字节，UTF-8 原样保留）
+  UString u;
+  if (!ConvertUTF8ToUnicode(a, u)) {
+    u = UString();          // 非法 UTF-8：退回空（让 7-Zip 报需要口令）
+  }
+  return u;
+}
+
 class OpenCb Z7_final : public IArchiveOpenCallback,
                         public ICryptoGetTextPassword,
                         public CMyUnknownImp {
@@ -235,7 +248,7 @@ void *lz_open(const char *path, const char *password, char *err, int err_cap, in
   CMyComPtr<IArchiveOpenCallback> ocb(ocb_spec);
   if (password && *password) {
     ocb_spec->has_pw = true;
-    ocb_spec->pw = UString(password);
+    ocb_spec->pw = PwFromUtf8(password);
   }
 
   UInt32 nf = 0;
@@ -431,7 +444,7 @@ int lz_extract(void *h,
   spec->user = user;
   if (password && *password) {
     spec->has_pw = true;
-    spec->pw = UString(password);
+    spec->pw = PwFromUtf8(password);
   }
   const UInt32 n = (UInt32)hd->items.size();
   // 7-Zip 要求显式的索引数组（传 nullptr 未定义）
@@ -529,7 +542,7 @@ extern "C" int lz_test_one(void *h, unsigned index, const char *password, char *
   CMyComPtr<IArchiveExtractCallback> ec(cb);
   if (password && *password) {
     cb->has_pw = true;
-    cb->pw = UString(password);   // 与 lz_open / lz_extract 一致
+    cb->pw = PwFromUtf8(password);   // 与 lz_open / lz_extract 一致
   }
   UInt32 idx = index;
   HRESULT hr = hd->archive->Extract(&idx, 1, 1 /* testMode */, ec);
