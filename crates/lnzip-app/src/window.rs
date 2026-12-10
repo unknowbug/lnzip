@@ -174,7 +174,18 @@ pub fn handle_title(ctx: &Context, full: Rect, kind: Kind, maximized: bool) -> T
             i.time,
         )
     });
-    let ptr = crate::sys::pointer_global().map(|(x, y)| pos2(x / ppp, y / ppp));
+
+    // 只有按下/拖动中才查 X 指针：pointer_global() 是同步往返（query_pointer().reply()），
+    // 平时每帧查一次会白白占用 X 通道，列表/解压在后台跑时更容易拖慢界面。
+    let want_ptr = {
+        let a: bool = ctx.data(|d| d.get_temp(drag_id).unwrap_or(false));
+        a || pressed
+    };
+    let ptr = if want_ptr {
+        crate::sys::pointer_global().map(|(x, y)| pos2(x / ppp, y / ppp))
+    } else {
+        None
+    };
 
     let active: bool = ctx.data(|d| d.get_temp(drag_id).unwrap_or(false));
     let mut action = TitleAction::None;
@@ -226,7 +237,7 @@ pub fn handle_title(ctx: &Context, full: Rect, kind: Kind, maximized: bool) -> T
         .zip(ctx.data(|d| d.get_temp::<egui::Pos2>(vpos_id)));
     if let (Some((g0, v0)), Some(g1)) = (st, ptr) {
         let d = g1 - g0;
-        if d.length() > 0.0 {
+        if d.length() > 0.5 {
             ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(v0 + d));
         }
     }
