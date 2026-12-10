@@ -222,11 +222,11 @@ fn view_dir_is_temp_and_timestamped() {
     let parts: Vec<&str> = name.split('-').collect();
     assert_eq!(parts[0], "lnzip", "前缀必须是 lnzip-（safe_fs::remove_own_temp 认这个前缀）");
     assert_eq!(parts[1], "1234abcd", "CRC32 应为 8 位十六进制");
-    assert_eq!(parts[2].len(), 14, "时间戳应为 YYYYmmddHHMMSS（14 位）");
+    assert_eq!(parts[2].len(), 17, "时间戳应为 YYYYmmddHHMMSSmmm（17 位，毫秒）");
     assert!(parts[2].chars().all(|c| c.is_ascii_digit()));
 
-    // 隔一秒再看，目录名必须不同（不静默覆盖）
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    // 隔几毫秒再看，目录名必须不同（不静默覆盖）
+    std::thread::sleep(std::time::Duration::from_millis(5));
     let b = lnzip_core::safe_fs::view_dir_for(0x1234_abcd);
     assert_ne!(a, b, "两次查看不应落到同一个目录");
 }

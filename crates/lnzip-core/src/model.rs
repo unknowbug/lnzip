@@ -234,6 +234,18 @@ pub fn format_filetime(filetime: u64) -> String {
     )
 }
 
+/// 当前本地时间 → "YYYYmmddHHMMSSmmm"（毫秒，用于临时目录名）
+///
+/// 毫秒部分没有任何额外系统开销：`SystemTime::now()` 本来就取了纳秒精度，
+/// 这里只是多格式化 3 位数字，不做额外 syscall。
+pub fn local_now_stamp_ms() -> String {
+    let Ok(d) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
+        return local_now_stamp();
+    };
+    let millis = d.subsec_millis();
+    format!("{}{:03}", local_now_stamp(), millis)
+}
+
 /// 当前本地时间 → "YYYYmmddHHMMSS"（用于临时目录名，精确到秒）
 pub fn local_now_stamp() -> String {
     let unix = std::time::SystemTime::now()

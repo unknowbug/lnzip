@@ -117,7 +117,7 @@ pub fn backup_own_config(path: &Path) -> std::io::Result<()> {
 /// 理由：
 /// * 放 `~/.cache` 会随"点开看几个文件"持续占用用户磁盘，且用户不知道去哪清；
 /// * 放 `<tmp>` 由系统（systemd-tmpfiles / 各发行版 tmp 清理）自动回收；
-/// * 用 CRC32 命名便于分辨来源；再加「当前系统时间（秒）」保证每次查看都是新目录，
+/// * 用 CRC32 命名便于分辨来源；再加「当前系统时间（毫秒）」保证每次查看都是新目录，
 ///   不会有"静默覆盖上一次文件"的含糊语义。
 pub fn view_dir_for(crc32: u32) -> std::path::PathBuf {
     // 目录名带"时间戳（精确到秒）"：同一目录绝不覆盖上一次查看的文件，
@@ -125,7 +125,7 @@ pub fn view_dir_for(crc32: u32) -> std::path::PathBuf {
     std::env::temp_dir().join(format!(
         "lnzip-{:08x}-{}",
         crc32,
-        crate::model::local_now_stamp()
+        crate::model::local_now_stamp_ms()
     ))
 }
 
