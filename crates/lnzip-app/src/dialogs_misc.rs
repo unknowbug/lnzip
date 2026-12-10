@@ -14,7 +14,7 @@ use crate::state::{App, Settings};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MsgKind {
     Info,
-    ConfirmDelete,
+
     ConfirmOverwrite,
 }
 
@@ -67,7 +67,6 @@ pub fn draw_message(app: &mut App, ctx: &egui::Context, d: &mut MessageBox, rect
     });
     if ok {
         match d.kind {
-            MsgKind::ConfirmDelete => app.confirm_delete(),
             MsgKind::ConfirmOverwrite => app.confirm_overwrite(),
             MsgKind::Info => {}
         }
@@ -391,14 +390,15 @@ pub fn draw_overwrite(
             for it in &d.items {
                 match it.kind {
                     lnzip_core::collide::Kind::FileFile => {
-                        let _ = std::fs::remove_file(&it.path);
+                        // 不删除：7z 用 -aoa 直接覆盖写入同名文件
                     }
                     lnzip_core::collide::Kind::FileOverDir => {
                         // 绝不用文件覆盖并删除已有目录：跳过，交给用户自己处理
                         skipped_dirs.push(it.path.clone());
                     }
                     lnzip_core::collide::Kind::DirOverFile => {
-                        let _ = std::fs::remove_file(&it.path);
+                        // 不删除：让 7z 自己处理（目录会建出来，原文件保留）
+                        skipped_dirs.push(it.path.clone());
                     }
                 }
             }

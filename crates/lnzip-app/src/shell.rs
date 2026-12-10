@@ -265,7 +265,6 @@ impl App {
         a.push(Act::TbTest);
         b.push(ToolButton::new(ToolIcon::View, "查看"));
         a.push(Act::TbView);
-        b.push(ToolButton::new(ToolIcon::Delete, "删除"));
         a.push(Act::TbDelete);
 
         b.push(ToolButton::new(ToolIcon::Find, "查找").sep());
@@ -515,12 +514,7 @@ impl App {
         items.push((MenuItem::item("查看", "Alt+V"), Some(Act::TbView)));
         items.push((MenuItem::sep(), None));
         items.push((MenuItem::item("添加到压缩文件…", "Alt+A"), Some(Act::TbAdd)));
-        let mut del = MenuItem::item("删除", "Del");
-        if !has_sel {
-            del = del.off();
-        }
-        items.push((del, Some(Act::TbDelete)));
-        items.push((MenuItem::sep(), None));
+        // 压缩软件不提供删除接口（事故后的硬规矩）
         let mut cp = MenuItem::item("复制路径", "");
         if !has_sel {
             cp = cp.off();

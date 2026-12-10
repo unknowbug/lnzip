@@ -2,11 +2,10 @@
 //!
 //! 规则（由 1.1 TB 数据被误删的事故换来）：
 //!
-//! * `remove_dir_all(` 只允许出现在 `crates/lnzip-core/src/safe_fs.rs`；
-//! * 任何其他位置（含 `src/`、`tests/`）出现都直接 fail。
-//!
-//! 需要递归删除时，只能调 `lnzip_core::safe_fs::remove_staging()`，
-//! 它会校验"这确实是我自己在目标目录里建的 `.lnzip-stage-<pid>`"。
+//! * 产品代码里**禁止出现任何删除调用**：`remove_dir_all(` / `remove_file(` /
+//!   `remove_staging(` / `remove_user_selected(` 一律不许（唯一例外是
+//!   `safe_fs::remove_own_temp` 内部，且它只删 `$TMPDIR/lnzip-*` 普通文件）；
+//! * 目录一律不删；用户文件一律不删。
 
 use std::path::{Path, PathBuf};
 
@@ -37,6 +36,13 @@ fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
 fn no_destructive_calls_outside_safe_fs() {
     let root = workspace_root();
     let allowed = root.join("crates/lnzip-core/src/safe_fs.rs");
+    // 产品代码里出现的删除调用：全部禁止（测试代码、safe_fs 内部除外）
+    let bans = [
+        "remove_dir_all(",
+        "remove_staging(",
+        "remove_user_selected(",
+        "remove_file(",
+    ];
     let mut files = Vec::new();
     collect_rs(&root.join("crates"), &mut files);
     assert!(!files.is_empty(), "没扫到源码文件，路径算错了？");
@@ -61,8 +67,11 @@ fn no_destructive_calls_outside_safe_fs() {
             }
             // 注释里提到不算
             let code = line.split("//").next().unwrap_or("");
-            if code.contains("remove_dir_all(") {
-                offenders.push(format!("{}:{}: {}", f.display(), ln + 1, line.trim()));
+            for ban in bans {
+                if code.contains(ban) {
+                    offenders.push(format!("{}:{}: {}", f.display(), ln + 1, line.trim()));
+                    break;
+                }
             }
         }
     }

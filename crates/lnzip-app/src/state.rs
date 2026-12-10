@@ -234,7 +234,6 @@ pub enum TaskKind {
     Add,
     Extract,
     Test,
-    Delete,
 }
 
 impl TaskKind {
@@ -246,7 +245,6 @@ impl TaskKind {
             TaskKind::Add => "正在创建压缩文件",
             TaskKind::Extract => "正在解压",
             TaskKind::Test => "正在测试压缩文件",
-            TaskKind::Delete => "正在删除文件",
         }
     }
 }
@@ -268,7 +266,6 @@ pub enum TaskEvent {
 /// 压缩完成后要做的后置动作（WinRAR「压缩后删除源文件」「测试压缩的文件」）
 #[derive(Clone, Debug, Default)]
 pub struct AddPost {
-    pub delete_sources: Vec<PathBuf>,
     pub test_after: bool,
 }
 

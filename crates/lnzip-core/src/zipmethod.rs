@@ -273,7 +273,7 @@ fn run_tool(
     let out = child.wait_with_output()?;
     if !out.status.success() {
         let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        let _ = std::fs::remove_file(&out_path);
+        // 失败时保留这个探测产物（不删除；用户可自行清掉）
         return Err(io::Error::other(if msg.is_empty() {
             format!("{tool} 退出码 {:?}", out.status.code())
         } else {

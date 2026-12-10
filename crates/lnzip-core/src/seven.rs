@@ -301,10 +301,10 @@ impl SevenZip {
         cb: impl FnMut(Event),
     ) -> Result<(u64, u64), SevenError> {
         let tmp = std::env::temp_dir().join(format!("lnzip-estimate-{}.7z", std::process::id()));
-        let _ = std::fs::remove_file(&tmp);
+        let _ = crate::safe_fs::remove_own_temp(&tmp);
         let code = self.add(&tmp, sources, opts, cancel, cb)?;
         let packed = std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);
-        let _ = std::fs::remove_file(&tmp);
+        let _ = crate::safe_fs::remove_own_temp(&tmp);
         if code > 1 {
             return Err(SevenError::Failed { code, log: "估计失败".into() });
         }

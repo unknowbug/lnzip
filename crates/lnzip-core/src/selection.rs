@@ -10,7 +10,7 @@
 //! 7-Zip 本身只保留档案内原始路径，所以实现方式是：先解到暂存目录，
 //! 再把「去掉公共父级后的根」搬到目标目录。
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// 选中条目的公共父目录（相对档案根的路径，不含结尾 `/`）
 ///
@@ -73,38 +73,13 @@ pub fn roots(names: &[String], anchor: &str) -> Vec<String> {
     out
 }
 
-/// 把 `src`（文件或目录）搬到 `dst`；目标已存在时**递归合并**（不动未涉及的文件）。
+/// 把 `src`（文件或目录）搬到 `dst`：目录合并、文件覆盖，**不删除用户数据**。
 pub fn move_into(src: &Path, dst: &Path) -> std::io::Result<()> {
-    if !dst.exists() {
-        return std::fs::rename(src, dst);
-    }
-    if src.is_dir() && dst.is_dir() {
-        for entry in std::fs::read_dir(src)? {
-            let e = entry?;
-            move_into(&e.path(), &dst.join(e.file_name()))?;
-        }
-        let _ = std::fs::remove_dir(src);
-        return Ok(());
-    }
-    // 文件压到同名目录上：**不删目录**，直接报错让上层提示冲突。
-    // （曾经这里 remove_dir_all(dst)，会把目标里已有目录整棵删掉。）
-    if dst.is_dir() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            "目标是目录，拒绝用文件覆盖",
-        ));
-    }
-    std::fs::rename(src, dst).or_else(|_| {
-        std::fs::copy(src, dst)?;
-        std::fs::remove_file(src)
-    })
+    crate::safe_fs::move_into(src, dst)
 }
 
-/// 暂存目录名（放在目标目录内，保证同一文件系统，rename 才不会跨设备失败）。
-/// 真正的删除只有 [`crate::safe_fs::remove_staging`] 能做，且会校验名字。
-pub fn staging_dir(dest: &Path) -> PathBuf {
-    crate::safe_fs::staging_dir(dest)
-}
+// 说明：本模块**不创建也不清理暂存目录**。提根是「就地解压 + 重命名」，
+// 全程不删除任何东西（产品不做删除）。
 
 #[cfg(test)]
 mod tests {
@@ -171,7 +146,9 @@ mod tests {
         assert!(dst.join("a.txt").is_file());
         assert!(dst.join("sub/b.txt").is_file());
         assert!(dst.join("keep/c.txt").is_file(), "目标里原有内容不能被删");
-        assert!(!src.exists());
+        // 新策略：内容搬走后只留空目录，不做任何删除
+        assert!(!src.join("a.txt").exists());
+        assert!(!src.join("sub/b.txt").exists());
         let _ = std::fs::remove_dir_all(&base);
     }
 }

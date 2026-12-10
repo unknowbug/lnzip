@@ -33,7 +33,6 @@ pub struct AddDialog {
     pub method_idx: usize,
     pub dict_idx: usize,
     pub tab: usize,
-    pub delete_after: bool,
     pub sfx: bool,
     pub recovery: bool,
     pub lock: bool,
@@ -82,7 +81,6 @@ impl AddDialog {
             method_idx: app.settings.add_method.min(METHODS.len() - 1),
             dict_idx: app.settings.add_dict.min(DICTS.len() - 1),
             tab: 0,
-            delete_after: app.settings.add_delete_after,
             sfx: app.settings.add_sfx,
             recovery: false,
             lock: false,
@@ -225,12 +223,10 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut AddDialog, rect: Rect) -
                 );
                 w::groupbox(ui, gb, "压缩选项");
                 let mut y = gb.top() + 14.0;
-                for (label, on) in [
-                    ("压缩后删除源文件", &mut d.delete_after),
-                    ("创建自解压格式档案", &mut d.sfx),
-                ] {
+                {
+                    let on = &mut d.sfx;
                     let r = Rect::from_min_size(pos2(gb.left() + 12.0, y), vec2(gb.width() - 24.0, 16.0));
-                    if w::checkbox(ui, r, label, *on, true).clicked() {
+                    if w::checkbox(ui, r, "创建自解压格式档案", *on, true).clicked() {
                         *on = !*on;
                     }
                     y += 18.0;
@@ -351,7 +347,6 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut AddDialog, rect: Rect) -
         app.settings.add_dict = d.dict_idx;
         app.settings.add_solid = d.solid;
         app.settings.add_sfx = d.sfx;
-        app.settings.add_delete_after = d.delete_after;
         app.settings.add_test_after = d.test_after;
         app.settings.add_recurse = d.recurse;
         app.settings.add_store_paths = d.store_paths;
@@ -375,7 +370,6 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut AddDialog, rect: Rect) -
         let opts = d.options(app.pw.session.clone(), sfx_mod);
         let sources = d.sources.clone();
         let post = crate::state::AddPost {
-            delete_sources: if d.delete_after { sources.clone() } else { Vec::new() },
             test_after: d.test_after,
         };
         // 同名档案覆盖前必须确认（WinRAR 会问）

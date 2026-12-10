@@ -12,8 +12,8 @@ use crate::menus::Act;
 use crate::state::{cmp_rows, AddPost, App, ArchiveView, Dialog, PendingExtract, PostAction, Row, Task, TaskEvent, TaskKind, ZipAction};
 use crate::sys;
 
-/// 「选中条目提根」的计划：工具解到 `stage`，成功后把这些 `roots` 从
-/// `stage/<anchor>` 搬到 `dest`。
+/// 「选中条目提根」的计划：文件解到 `dest` 后，把这些 `roots` 从
+/// `dest/<anchor>` **重命名**到 `dest`（move，不涉及任何删除）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PromotePlan {
     pub stage: std::path::PathBuf,
@@ -33,7 +33,7 @@ pub fn promote_plan(dest: &Path, names: &[String]) -> Option<PromotePlan> {
         return None;
     }
     Some(PromotePlan {
-        stage: lnzip_core::selection::staging_dir(dest),
+        stage: dest.to_path_buf(), // 就地解压：没有暂存目录
         dest: dest.to_path_buf(),
         anchor,
         roots,
@@ -564,19 +564,11 @@ impl App {
         // 选中条目时：工具解到目标内的暂存子目录，成功后在**后台线程**里把
         // 去掉公共父级后的根搬上来（WinRAR 行为：选中项成为根）。
         // 以前这段是同步跑的，大档案一点确定就卡死 UI。
+        // 「选中条目提根」不再使用暂存目录：直接解到目标，再把去掉公共父级后的
+        // 根 **重命名上去**（move 不是 delete）。空出来的父目录留着不管——
+        // 宁可留几个空目录，也绝不调用任何删除。
         let promote = promote_plan(&dest, &names);
-        // 只有"选中条目提根"时才用暂存子目录，并且**只能清理暂存子目录本身**。
-        // 之前这里写成 `remove_dir_all(tool_dest)`，而没有选中时 tool_dest 就是
-        // 用户填的解压目标 —— 等于每次普通解压先把目标目录整个删掉（事故根因）。
-        let tool_dest = match &promote {
-            Some(plan) => {
-                // 只清理**我们自己**在目标目录里建的 .lnzip-stage-<pid>
-                let _ = lnzip_core::safe_fs::remove_staging(&plan.stage, &dest);
-                let _ = std::fs::create_dir_all(&plan.stage);
-                plan.stage.clone()
-            }
-            None => dest.clone(),
-        };
+        let tool_dest = dest.clone();
         let dest2 = tool_dest.clone();
         let promote2 = promote.clone();
         let archive2 = archive.clone();
@@ -622,12 +614,9 @@ impl App {
                                     all = false;
                                 }
                             }
-                            let _ = lnzip_core::safe_fs::remove_staging(&stage, &final_dest);
                             if !all {
                                 return Err("解压完成，但部分条目没能搬到目标目录".to_string());
                             }
-                        } else {
-                            let _ = lnzip_core::safe_fs::remove_staging(&stage, &final_dest);
                         }
                     }
                     code
@@ -758,37 +747,6 @@ impl App {
         );
     }
 
-    pub fn spawn_delete(&mut self, archive: PathBuf, names: Vec<String>, pw: Option<String>) {
-        let Some(_seven) = self.seven.clone() else { return };
-        let label = archive
-            .file_name()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_default();
-        self.spawn_task(
-            TaskKind::Delete,
-            label,
-            0,
-            PostAction::RefreshList,
-            Vec::new(),
-            Some(archive.clone()),
-            None,
-            move |seven: SevenZip, cancel: Arc<AtomicBool>, tx: Sender<TaskEvent>| {
-                let cb_tx = tx.clone();
-                let r = seven.delete(&archive, &names, pw.as_deref(), &cancel, |e| match e {
-                    Event::Percent(p) => {
-                        let _ = cb_tx.send(TaskEvent::Percent(p));
-                    }
-                    Event::Item(i) => {
-                        let _ = cb_tx.send(TaskEvent::Item(i));
-                    }
-                    Event::Log(l) => {
-                        let _ = cb_tx.send(TaskEvent::Log(l));
-                    }
-                });
-                let _ = tx.send(TaskEvent::Done(r.map_err(|e| e.to_string())));
-            },
-        );
-    }
 
     /// 通用任务派发
     #[allow(clippy::too_many_arguments)]
@@ -928,10 +886,11 @@ impl App {
 
         let cancelled = task.cancel.load(Ordering::SeqCst);
         if cancelled || matches!(finished, Ok(255)) {
-            // 取消压缩时清掉半成品档案（WinRAR 同样不留残档）
+            // 取消压缩：不删除任何文件（半成品档案留在原处，提示用户自行处理）
             if kind == TaskKind::Add && !task.archive_existed {
                 if let Some(ap) = &archive_path {
-                    let _ = std::fs::remove_file(ap);
+                    self.msg = format!("操作已取消（半成品档案仍在 {}，请自行处理）", ap.display());
+                    return;
                 }
             }
             self.msg = "操作已取消".to_string();
@@ -972,22 +931,7 @@ impl App {
                 TaskKind::Add => {
                     self.msg = "压缩完成".to_string();
                     let _ = used_password;
-                    // 后置动作：压缩后删除源文件 / 测试压缩的文件
-                    // 「压缩后删除源文件」：只删**文件**，目录一律不删（防止误删整棵树）
-                    let mut skipped_dirs = 0usize;
-                    for p in &add_post.delete_sources {
-                        if p.is_dir() {
-                            skipped_dirs += 1;
-                        } else {
-                            let _ = lnzip_core::safe_fs::remove_file_only(p);
-                        }
-                    }
-                    if skipped_dirs > 0 {
-                        self.msg = format!("压缩完成，{skipped_dirs} 个源目录未删除（只删文件）");
-                    }
-                    if !add_post.delete_sources.is_empty() {
-                        self.msg = "压缩完成，已删除源文件".to_string();
-                    }
+                    // 后置动作：只保留「测试压缩的文件」；不删除任何源文件
                     if add_post.test_after {
                         if let Some(ap) = &archive_path {
                             let pw = self.pw.session.clone();
@@ -1064,17 +1008,7 @@ impl App {
                         )));
                     }
                 }
-                TaskKind::Delete => {
-                    self.msg = "删除完成".to_string();
-                    if self.archive.is_some() {
-                        if let Some(ap) = archive_path {
-                            let c = self.pw.candidates(&ap, false);
-                            self.start_list_archive(ap, c);
-                        }
-                    } else {
-                        self.reload();
-                    }
-                }
+
             },
             Ok(_code) => {
                 // 决策逻辑全部在 `failure::decide`（纯函数 + 表驱动测试），这里只调度。
@@ -1245,7 +1179,7 @@ impl App {
                 let mut rows: Vec<crate::state::EstimateRow> = Vec::new();
                 let tmp = std::env::temp_dir().join(format!("lnzip-est-{}.7z", std::process::id()));
                 for (i, (lvl, name)) in LEVELS.iter().enumerate() {
-                    let _ = std::fs::remove_file(&tmp);
+                    let _ = lnzip_core::safe_fs::remove_own_temp(&tmp);
                     let mut o = opts.clone();
                     o.level = *lvl;
                     let t0 = std::time::Instant::now();
@@ -1258,7 +1192,7 @@ impl App {
                         }
                     });
                     if cancel.load(Ordering::SeqCst) {
-                        let _ = std::fs::remove_file(&tmp);
+                        let _ = lnzip_core::safe_fs::remove_own_temp(&tmp);
                         let _ = tx.send(TaskEvent::Done(Err("已取消".into())));
                         return;
                     }
@@ -1279,7 +1213,7 @@ impl App {
                     });
                     let _ = r;
                 }
-                let _ = std::fs::remove_file(&tmp);
+                let _ = lnzip_core::safe_fs::remove_own_temp(&tmp);
                 let _ = tx.send(TaskEvent::Estimate(total, rows));
                 let _ = tx.send(TaskEvent::Done(Ok(0)));
             },
@@ -1487,7 +1421,9 @@ impl App {
                     self.open_row(i);
                 }
             }
-            Act::TbDelete => self.delete_selected(),
+            Act::TbDelete => {
+                self.msg = "本程序不提供删除功能（只做压缩/解压，最多覆盖写入）".to_string();
+            }
             Act::TbFind => self.push_dialog(Dialog::Find(Box::new(crate::dialogs_misc::FindDialog::new()))),
             Act::TbInfo => self.open_info(),
             Act::TbEstimate => self.start_estimate(),
@@ -1578,31 +1514,7 @@ impl App {
         self.push_dialog(Dialog::Extract(Box::new(d)));
     }
 
-    pub fn delete_selected(&mut self) {
-        let rows = self.selected_rows();
-        if rows.is_empty() {
-            self.msg = "没有选中对象".to_string();
-            return;
-        }
-        let names: Vec<String> = rows.iter().map(|r| r.name.clone()).collect();
-        let text = if names.len() == 1 {
-            format!("确定要删除 {} 吗？", names[0])
-        } else {
-            format!("确定要删除这 {} 个对象吗？", names.len())
-        };
-        if self.settings.confirm_delete {
-            let msg = crate::dialogs_misc::MessageBox::confirm(
-                "删除",
-                &text,
-                crate::dialogs_misc::MsgKind::ConfirmDelete,
-            );
-            self.push_dialog(Dialog::Message(Box::new(msg)));
-            return;
-        }
-        self.confirm_delete();
-    }
 
-    /// 「确认文件替换」后的执行
     pub fn confirm_overwrite(&mut self) {
         if let Some((path, sources, opts, post)) = self.pending_add.take() {
             self.spawn_add_with_post(path, sources, opts, post);
@@ -1645,37 +1557,6 @@ impl App {
         }
     }
 
-    pub fn confirm_delete(&mut self) {
-        let rows = self.selected_rows();
-        if rows.is_empty() {
-            return;
-        }
-        if let Some(ar) = &self.archive {
-            let archive = ar.path.clone();
-            let names: Vec<String> = rows.iter().map(|r| r.entry.clone()).collect();
-            let pw = self.pw.session.clone();
-            self.spawn_delete(archive, names, pw);
-            return;
-        }
-        let mut err = 0;
-        for r in &rows {
-            // 删除命令走同一道闸门：目录删除只能由 safe_fs 执行（带路径护栏）
-            let ok = if r.is_dir {
-                lnzip_core::safe_fs::remove_user_selected(&r.path, true)
-            } else {
-                lnzip_core::safe_fs::remove_file_only(&r.path)
-            };
-            if !ok {
-                err += 1;
-            }
-        }
-        self.msg = if err == 0 {
-            format!("已删除 {} 个对象", rows.len())
-        } else {
-            format!("{err} 个对象删除失败")
-        };
-        self.reload();
-    }
 
     pub fn convert_to_sfx(&mut self) {
         let Some(seven) = &self.seven else { return };
@@ -1817,8 +1698,8 @@ mod promote_tests {
         // 选中条目时暂存目录必须是 dest 下的隐藏子目录，绝不等于 dest 本身
         let names = vec!["08/file.bin".to_string()];
         let plan = promote_plan(&dest, &names).expect("应生成提根计划");
-        assert_ne!(plan.stage, dest, "暂存目录不能等于解压目标");
-        assert!(plan.stage.starts_with(&dest));
-        assert!(plan.stage.file_name().unwrap().to_string_lossy().starts_with(".lnzip-stage-"));
+        // 就地解压：不再有任何暂存目录，也就不存在"清理暂存"这种删除
+        assert_eq!(plan.stage, dest);
+        assert_eq!(plan.roots, vec!["file.bin".to_string()]);
     }
 }

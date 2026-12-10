@@ -181,9 +181,8 @@ pub fn write_private(path: &Path, contents: &str) {
     };
     if write().is_ok() {
         let _ = std::fs::rename(&tmp, path);
-    } else {
-        let _ = std::fs::remove_file(&tmp);
     }
+    // 写失败时不再删除临时文件（本产品不做删除；残留的 .tmp 无害）
 }
 
 /// 一次性告警（同一进程内同类告警只打一次 stderr）

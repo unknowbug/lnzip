@@ -1,3 +1,21 @@
+lnzip (1.4.23-1) unstable; urgency=high
+
+  * 产品里**移除全部删除能力**（压缩/解压本来就不需要删除用户数据）：
+    · 工具栏「删除」按钮、右键菜单「删除」项、Delete 快捷键、`TaskKind::Delete`
+      及其实现（`spawn_delete`/`delete_selected`/`confirm_delete`）全部移除；
+    · 「压缩后删除源文件」勾选项移除，`AddPost.delete_sources` 字段删除；
+    · 「替换」同名项不再删除任何东西：文件由 `7z -aoa` 覆盖写入，
+      文件压到已存在目录时改为跳过并在状态栏提示；
+    · 取消压缩时不再删除半成品档案（改为提示其路径，由用户自行处理）；
+    · 解压「选中条目提根」不再使用暂存目录：就地解压后**重命名**上去，
+      内容搬空留下的空目录一并保留（宁可留空目录，也不调用删除）。
+  * `safe_fs` 只剩两个非破坏接口：`move_into`（移动/合并）与
+    `remove_own_temp`（只删 `$TMPDIR/lnzip-*` 普通文件，用于估算临时产物）。
+  * 闸门测试加强：产品代码里出现 `remove_dir_all(` / `remove_file(` /
+    `remove_staging(` / `remove_user_selected(` 一律让测试失败。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Wed, 10 Dec 2026 09:00:00 +0800
+
 lnzip (1.4.22-1) unstable; urgency=high
 
   * 破坏性操作全面收口（事故：1.4.5–1.4.21 普通解压会先 rm -rf 目标目录）：
