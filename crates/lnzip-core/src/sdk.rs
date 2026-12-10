@@ -21,6 +21,8 @@ type FnItemSymlink = unsafe extern "C" fn(*mut c_void, u32, *mut c_char, i32) ->
 type FnItemU64 = unsafe extern "C" fn(*mut c_void, u32) -> u64;
 type FnItemU32 = unsafe extern "C" fn(*mut c_void, u32) -> u32;
 type FnTestOne = unsafe extern "C" fn(*mut c_void, u32, *const c_char, *mut c_char, i32) -> i32;
+type FnItemEnc = unsafe extern "C" fn(*mut c_void, u32) -> i32;
+type FnArcEnc = unsafe extern "C" fn(*mut c_void) -> i32;
 type PickPath = unsafe extern "C" fn(*mut c_void, u32) -> *mut c_char;
 type OnData = unsafe extern "C" fn(*mut c_void, u32, *const c_void, u32) -> u32;
 type OnDone = unsafe extern "C" fn(*mut c_void, u32);
@@ -53,6 +55,8 @@ struct Api {
     item_attrib: FnItemU32,
     item_posix: FnItemU32,
     test_one: FnTestOne,
+    item_encrypted: FnItemEnc,
+    archive_encrypted: FnArcEnc,
     extract: FnExtract,
     close: FnClose,
 }
@@ -125,6 +129,8 @@ fn api() -> Result<&'static Api, String> {
                 item_attrib: take!("lz_item_attrib", FnItemU32),
                 item_posix: take!("lz_item_posix_attrib", FnItemU32),
                 test_one: take!("lz_test_one", FnTestOne),
+                item_encrypted: take!("lz_item_encrypted", FnItemEnc),
+                archive_encrypted: take!("lz_archive_encrypted", FnArcEnc),
                 extract: take!("lz_extract", FnExtract),
                 close: take!("lz_close", FnClose),
             };
@@ -163,6 +169,8 @@ pub struct Entry {
     pub attrib: u32,
     /// POSIX 权限位（mode & 0o7777），0 表示无
     pub posix_attrib: u32,
+    /// 该条目是否加密（7-Zip 的 kpidEncrypted，读头部即可得，不需要解码数据）
+    pub encrypted: bool,
 }
 
 struct HandleGuard(*mut c_void, FnClose);
@@ -244,6 +252,7 @@ pub fn entries(archive: &Path, password: Option<&str>) -> Result<Vec<Entry>, Str
             pack_size: unsafe { (a.item_packsize)(h.0, i) },
             attrib: unsafe { (a.item_attrib)(h.0, i) },
             posix_attrib: unsafe { (a.item_posix)(h.0, i) },
+            encrypted: unsafe { (a.item_encrypted)(h.0, i) } != 0,
         });
     }
     Ok(out)
@@ -322,6 +331,7 @@ struct Ctx {
     report: Report,
     current: Option<std::fs::File>,
     pending: Option<PathBuf>,      // 已决定路径但还没创建文件（等第一条数据）
+    pending_dirs: Vec<PathBuf>,    // 已掠过、等 kOK 再建的目录
     last_target: Option<PathBuf>,  // 当前条目最终落盘路径
     pending_index: u32,
     current_target: Vec<u8>, // CString 缓冲（含结尾 NUL）
@@ -377,6 +387,13 @@ impl Ctx {
     }
 }
 
+/// 把等着的目录真正建出来（只在确认口令可用、或整体成功后调用）
+fn flush_pending_dirs(ctx: &mut Ctx) {
+    for d in ctx.pending_dirs.drain(..) {
+        let _ = std::fs::create_dir_all(&d);
+    }
+}
+
 /// 还原时间戳与权限（只在条目成功解出后调用）
 fn apply_meta(path: &Path, filetime: u64, mode: u32) {
     if mode != 0 {
@@ -420,6 +437,7 @@ pub fn extract(plan: &Plan, progress: impl FnMut(u64) + 'static) -> Result<Repor
         },
         current: None,
         pending: None,
+        pending_dirs: Vec::new(),
         last_target: None,
         pending_index: 0,
         current_target: Vec::new(),
@@ -436,14 +454,14 @@ pub fn extract(plan: &Plan, progress: impl FnMut(u64) + 'static) -> Result<Repor
         let ctx = &mut *(user as *mut Ctx);
         match ctx.pick(index) {
             Some((target, is_dir)) => {
-                if let Some(parent) = target.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
                 if is_dir {
-                    // 目录条目：建目录（幂等，天然合并且不删任何东西）
-                    let _ = std::fs::create_dir_all(&target);
+                    // 目录条目：**不立刻建**。档案先出现目录、后出现文件，
+                    // 若口令错了，立刻建目录就会在目标盘留下空壳（用户实测）。
+                    // 记下来，等该条目 7-Zip 报 kOK（done_cb）再建。
                     ctx.current = None;
+                    ctx.pending_dirs.push(target.clone());
                 } else {
+                    // 文件：父目录也不在这里建，等第一份数据到达时再建（见 data_cb）
                     // 惰性创建：等第一条数据到达才建文件。
                     // 这样"解密失败/CRC 错误"的条目不会在磁盘上留下 0 字节残骸
                     // （用户实测过：解压失败却留下一个 0 字节的同名文件）。
@@ -467,7 +485,12 @@ pub fn extract(plan: &Plan, progress: impl FnMut(u64) + 'static) -> Result<Repor
         let ctx = &mut *(user as *mut Ctx);
         use std::io::Write;
         if ctx.current.is_none() {
+            // 第一份可能的数据到达 → 口令是对的 → 把攒下的目录落地
+            flush_pending_dirs(ctx);
             if let Some(p) = ctx.pending.take() {
+                if let Some(parent) = p.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
                 match std::fs::File::create(&p) {
                     Ok(f) => ctx.current = Some(f),
                     Err(e) => {
@@ -492,6 +515,8 @@ pub fn extract(plan: &Plan, progress: impl FnMut(u64) + 'static) -> Result<Repor
 
     unsafe extern "C" fn done_cb(user: *mut c_void, index: u32) {
         let ctx = &mut *(user as *mut Ctx);
+        // 目录条目不在这里建：口令错时 7-Zip 对目录也会给 kOK（目录没有数据），
+        // 一旦在此落地就会留下空壳。见 write_ok / 结尾的 flush。
         let mut path = ctx.pending.take();
         if let Some(p) = &path {
             let _ = std::fs::File::create(p);   // 零字节条目的正常落地
@@ -540,6 +565,10 @@ pub fn extract(plan: &Plan, progress: impl FnMut(u64) + 'static) -> Result<Repor
     ctx.report.dirs = ctx.picked_dirs;
     if let Some(e) = ctx.error.take() {
         return Err(e);
+    }
+    // 整体成功 → 把剩下没落地的目录（档案里的空文件夹）补上
+    if rc == 0 && item_errors == 0 {
+        flush_pending_dirs(&mut ctx);
     }
     // 逐条目错误（7-Zip 用 SetOperationResult 上报，Extract 本身仍可能返回 S_OK）
     if item_errors > 0 {
@@ -600,7 +629,20 @@ pub fn extract(plan: &Plan, progress: impl FnMut(u64) + 'static) -> Result<Repor
     Ok(ctx.report)
 }
 
+/// 档案是否含加密条目 / 头部加密（读头部即可判断，不解码、不落盘、不耗时）。
+pub fn needs_password(archive: &Path) -> bool {
+    let Ok((h, a)) = open_archive(archive, None) else {
+        // 连打开都要口令（头部加密的 7z/RAR）→ 当然需要
+        return true;
+    };
+    unsafe { (a.archive_encrypted)(h.0) != 0 }
+}
+
 /// 试解一个条目验证口令（testMode，不写盘）。
+///
+/// 注意：**这不是判断"要不要密码"的手段**——那由 [`needs_password`] 直接读头部回答。
+/// 本函数只用于"给了一个口令，想确认对不对"，且会完整解码一个条目（7-Zip 要判 CRC），
+/// 所以只挑最小的条目。绝大多数流程不需要调用它。
 ///
 /// 返回 `Ok(true)` = 口令可用或不需要口令；`Ok(false)` = 需要口令（含口令错误）。
 /// 这是"落盘前"的前置校验：加密档案没口令时，**任何目录都不该被创建**。

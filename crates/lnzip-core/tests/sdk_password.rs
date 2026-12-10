@@ -57,3 +57,33 @@ fn no_single_byte_before_password_is_verified() {
     assert!(!dest.join("A278").exists(), "不该残留 A278 目录");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn wrong_password_leaves_nothing_on_disk() {
+    if !have_backend() {
+        return;
+    }
+    let dir = tmp("wrongpw");
+    let Some(arc) = make_zip(&dir) else { return };
+
+    // 头部能读 → 档案"需要口令"（不需要试解就知道）
+    assert!(sdk::needs_password(&arc), "加密档案应被识别为需要口令");
+
+    let dest = dir.join("out");
+    let names = vec!["A278/ポケ/".to_string()];
+    let plan = sdk::Plan {
+        archive: &arc,
+        selection: &names,
+        dest: &dest,
+        password: Some("wrong"),
+        existing: Existing::Replace,
+        restore_meta: true,
+    };
+    let r = sdk::extract(&plan, |_| {});
+    assert!(r.is_err(), "错误口令必须报错，实际 {:?}", r.map(|x| x.files));
+    let leftovers: Vec<String> = std::fs::read_dir(&dest)
+        .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect())
+        .unwrap_or_default();
+    assert!(leftovers.is_empty(), "错误口令下目标目录必须为空，实际 {leftovers:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

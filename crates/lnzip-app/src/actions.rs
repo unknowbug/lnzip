@@ -633,10 +633,10 @@ impl App {
             move |_seven: SevenZip, cancel: Arc<AtomicBool>, tx: Sender<TaskEvent>| {
                 let ptx = tx.clone();
                 let total_b = total_bytes.max(1);
-                // 口令前置校验：加密档案在**没验过口令前一律不落盘**。
-                // 否则目录条目会被先建出来（目录不需要数据，7-Zip 直接给 kOK），
-                // 用户看到的就是「还没输密码，目标盘已经多了一堆目录」。
-                if let Ok(false) = lnzip_core::sdk::verify_password(&archive2, pw2.as_deref()) {
+                // 是否需要口令：直接读档案头部（kpidEncrypted），不需要试解、不耗时。
+                // 之前用 testMode 试解一个条目来判断，既慢又与"7-Zip/RAR 立刻弹框"的体验不符。
+                let has_pw = pw2.as_deref().map(|p| !p.is_empty()).unwrap_or(false);
+                if !has_pw && lnzip_core::sdk::needs_password(&archive2) {
                     let _ = tx.send(TaskEvent::Done(Err("需要密码（口令错误或未提供）".to_string())));
                     return;
                 }

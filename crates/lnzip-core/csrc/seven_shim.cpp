@@ -192,6 +192,7 @@ struct Item {
   UInt64 pack_size = 0;
   UInt32 attrib = 0;
   UInt32 posix_attrib = 0;
+  bool encrypted = false;
 };
 
 struct Handle {
@@ -199,6 +200,7 @@ struct Handle {
   CMyComPtr<IInStream> stream;
   CMyComPtr<ICompressCodecsInfo> codecs_info;
   std::vector<Item> items;
+  bool encrypted = false;   // 档案级 kpidEncrypted（含"任一条目加密"）
 };
 
 }  // namespace
@@ -311,9 +313,21 @@ void *lz_open(const char *path, const char *password, char *err, int err_cap) {
     p.Clear();
     if (h->archive->GetProperty(i, kpidPosixAttrib, &p) == S_OK && p.vt == VT_UI4)
       it.posix_attrib = p.ulVal;
+    p.Clear();
+    if (h->archive->GetProperty(i, kpidEncrypted, &p) == S_OK && p.vt == VT_BOOL)
+      it.encrypted = (p.boolVal != VARIANT_FALSE);
     if (d2) { fprintf(stderr, "  clear..."); fflush(stderr); }
     p.Clear();
     if (d2) { fprintf(stderr, "ok\n"); fflush(stderr); }
+  }
+  {
+    NCOM::CPropVariant ap;
+    if (h->archive->GetArchiveProperty(kpidEncrypted, &ap) == S_OK && ap.vt == VT_BOOL)
+      h->encrypted = (ap.boolVal != VARIANT_FALSE);
+    if (!h->encrypted) {
+      for (const auto &it : h->items)
+        if (it.encrypted) { h->encrypted = true; break; }
+    }
   }
   return h;
 }
@@ -485,6 +499,16 @@ Z7_COM7F_IMF(TestCb::CryptoGetTextPassword(BSTR *password)) {
 }
 
 // 返回：0 = 口令可用（或不需要）；1 = 需要口令；2 = 其他错误
+extern "C" int lz_item_encrypted(void *h, unsigned i) {
+  auto *hd = (Handle *)h;
+  return (hd && i < hd->items.size() && hd->items[i].encrypted) ? 1 : 0;
+}
+
+extern "C" int lz_archive_encrypted(void *h) {
+  auto *hd = (Handle *)h;
+  return (hd && hd->encrypted) ? 1 : 0;
+}
+
 extern "C" int lz_test_one(void *h, unsigned index, const char *password, char *err, int err_cap) {
   auto *hd = (Handle *)h;
   if (err && err_cap > 0) err[0] = 0;
