@@ -769,7 +769,12 @@ impl App {
                         }
                     }
                 } else if active {
-                    ctx.request_repaint();
+                    #[cfg(debug_assertions)]
+                    {}
+                    // 用固定节拍（约 120Hz 上限）而不是"立刻再画"：
+                    // request_repaint() 会形成不受控的高频重绘循环，
+                    // 把画面以杂乱节奏推给合成器，移动中看起来就是闪。
+                    ctx.request_repaint_after(std::time::Duration::from_millis(8));
                     let st = ctx
                         .data(|d| d.get_temp::<egui::Pos2>(pointer0_id))
                         .zip(ctx.data(|d| d.get_temp::<egui::Vec2>(offset0_id)));

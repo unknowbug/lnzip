@@ -238,7 +238,7 @@ pub fn handle_title(ctx: &Context, full: Rect, kind: Kind, maximized: bool) -> T
         .data(|d| d.get_temp::<egui::Pos2>(start_id))
         .zip(ctx.data(|d| d.get_temp::<egui::Pos2>(vpos_id)));
     if active {
-        ctx.request_repaint();
+        ctx.request_repaint_after(std::time::Duration::from_millis(8));
     }
     if let (Some((g0, v0)), Some(g1)) = (st, ptr) {
         let d = g1 - g0;
