@@ -1,3 +1,12 @@
+lnzip (1.4.14-1) unstable; urgency=medium
+
+  * 修「粘贴完全用不了」：`eframe` 用了 `default-features = false`，而
+    **`clipboard` 正是被关掉的默认特性之一**——剪贴板压根没接上，
+    Ctrl+V 粘贴与「复制信息」都是空操作。现已启用 `clipboard`。
+    实测：口令框内 Ctrl+V 可正常粘入文本。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Wed, 10 Dec 2026 00:10:00 +0800
+
 lnzip (1.4.13-1) unstable; urgency=medium
 
   * 修「密码管理器不能粘贴 / 路径下拉一闪就没 / 输入框打不进字」：
