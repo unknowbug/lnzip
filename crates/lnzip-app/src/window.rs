@@ -177,6 +177,18 @@ pub fn handle_title(ctx: &Context, full: Rect, kind: Kind, maximized: bool) -> T
         action = TitleAction::ToggleMax;
     }
 
+    if active && pressed {
+        // 上一次拖动的结束事件可能丢了（切窗口/跨屏松手）：新的按下重新锚定
+        if let (Some(p), Some(v)) = (ptr_local, ctx.input(|i| i.viewport().outer_rect).map(|r| r.min))
+        {
+            ctx.data_mut(|d| {
+                d.insert_temp(start_id, ptr.unwrap_or(p));
+                d.insert_temp(vpos_id, v);
+                d.insert_temp(id.with("since"), ctx.input(|i| i.time));
+            });
+        }
+        return action;
+    }
     if !active {
         if pressed && !maximized {
             if let (Some(p), Some(v)) = (ptr_local, ctx.input(|i| i.viewport().outer_rect).map(|r| r.min))
@@ -186,6 +198,7 @@ pub fn handle_title(ctx: &Context, full: Rect, kind: Kind, maximized: bool) -> T
                         d.insert_temp(drag_id, true);
                         d.insert_temp(start_id, ptr.unwrap_or(p));
                         d.insert_temp(vpos_id, v);
+                        d.insert_temp(id.with("since"), ctx.input(|i| i.time));
                     });
                 }
             }
@@ -197,6 +210,40 @@ pub fn handle_title(ctx: &Context, full: Rect, kind: Kind, maximized: bool) -> T
             if (g1 - g0).length() > 1.0 {
                 ctx.send_viewport_cmd(ViewportCommand::OuterPosition(v0 + (g1 - g0)));
             }
+        }
+    }
+    if std::env::var_os("LNZIP_DEBUG").is_some() && (active || pressed) {
+        eprintln!("[drag] active={active} pressed={pressed} down={down} released={released} ptr={:?}", ptr);
+    }
+    // 窗口失焦时必须中止拖动：X11 下"按住标题栏时切走窗口"不会送来 mouseup，
+    // 于是 active/down 永远为真 → 每帧继续发 OuterPosition，窗口跟着指针乱跑，
+    // 用户看到的就是「界面点不动」（实测复现路径：按住标题栏 → 切到文件管理器 → 切回）。
+    let focused = ctx.input(|i| i.focused);
+    if active && !focused {
+        if std::env::var_os("LNZIP_DEBUG").is_some() {
+            eprintln!("[drag] 窗口失焦 → 中止拖动");
+        }
+        ctx.data_mut(|d| {
+            d.remove_temp::<bool>(drag_id);
+            d.remove_temp::<Pos2>(start_id);
+            d.remove_temp::<Pos2>(vpos_id);
+        });
+        return action;
+    }
+    if active {
+        let since: f64 = ctx.data(|d| d.get_temp(id.with("since")).unwrap_or(0.0));
+        let now = ctx.input(|i| i.time);
+        if since > 0.0 && now - since > 5.0 {
+            if std::env::var_os("LNZIP_DEBUG").is_some() {
+                eprintln!("[drag] 拖动超时 → 清状态");
+            }
+            ctx.data_mut(|d| {
+                d.remove_temp::<bool>(drag_id);
+                d.remove_temp::<Pos2>(start_id);
+                d.remove_temp::<Pos2>(vpos_id);
+                d.remove_temp::<f64>(id.with("since"));
+            });
+            return action;
         }
     }
     if active && (released || !down) {
