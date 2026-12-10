@@ -5,7 +5,7 @@ Priority: optional
 Architecture: amd64
 Maintainer: unknowbug <unknowbug@users.noreply.github.com>
 Homepage: https://github.com/unknowbug/lnzip
-Depends: libc6, libgcc-s1, libgl1, libx11-6, libxkbcommon0, fonts-noto-cjk | fonts-wqy-microhei | fonts-wqy-zenhei, libarchive13 | libarchive, 7zip | p7zip-full
+Depends: libc6, libgcc-s1, libgl1, libx11-6, libxkbcommon0, fonts-noto-cjk | fonts-wqy-microhei | fonts-wqy-zenhei, 7zip | p7zip-full
 Recommends: unrar, zenity, xdg-utils, desktop-file-utils
 Installed-Size: @INSTALLED_SIZE@
 Description: WinRAR 风格的归档管理器（7z 内核）
