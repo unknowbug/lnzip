@@ -10,7 +10,7 @@
 //! 3. **层序**：内容 < 对话框 < 进度框 < 标题栏热区（本模块最后调用）。
 //! 4. **持久化**：主窗口与轻量面板各记一套位置（`pos` / `pos_compact`）。
 
-use egui::{pos2, Context, Id, Pos2, Rect, ViewportCommand};
+use egui::{pos2, Context, Id, Rect, ViewportCommand};
 
 use crate::state::App;
 
@@ -152,114 +152,75 @@ pub fn handle_title(ctx: &Context, full: Rect, kind: Kind, maximized: bool) -> T
     let vpos_id = id.with("vpos");
     let ppp = ctx.pixels_per_point().max(0.1);
 
-    let (pressed, down, released, ptr_local, vpos) = ctx.input(|i| {
+    // 屏幕绝对坐标：拖动必须用它。用"窗口位置 + 窗口内坐标"会形成正反馈
+    // （窗口一动，窗口内坐标就朝反方向跳），实测指针走 50px 窗口跑 200px。
+    let (pressed, down, released, ptr_local, focused, now) = ctx.input(|i| {
         (
             i.pointer.primary_pressed(),
             i.pointer.primary_down(),
             i.pointer.primary_released(),
             i.pointer.interact_pos(),
-            i.viewport().outer_rect.map(|r| r.min),
+            i.focused,
+            i.time,
         )
     });
-    // 指针全局坐标：用「窗口位置 + 窗口内坐标」算，**不要**每帧向 X 服务器做
-    // 同步查询（query_pointer().reply()）。拖动时我们同时在发 OuterPosition，
-    // 那条同步往返会和窗口管理器互相等待，把 UI 线程锁死（实测表现：拖动后
-    // 整个窗口点不动、CPU ~0%，release 构建下永不恢复）。
-    let ptr = vpos.zip(ptr_local).map(|(v, p)| v + p.to_vec2());
-    let ptr = ptr.map(|p| pos2(p.x, p.y));
-    let _ = ppp;
+    let ptr = crate::sys::pointer_global().map(|(x, y)| pos2(x / ppp, y / ppp));
 
     let active: bool = ctx.data(|d| d.get_temp(drag_id).unwrap_or(false));
     let mut action = TitleAction::None;
 
-    // 记录热区（只为视觉反馈与双击判定，不用于拖动仲裁）
     let resp = egui::Area::new(id)
         .order(egui::Order::Foreground)
         .fade_in(false)
         .fixed_pos(rect.min)
-        .show(ctx, |ui| ui.interact(rect, ui.scope_id().with("hit"), egui::Sense::click_and_drag()))
+        .show(ctx, |ui| {
+            ui.interact(rect, ui.scope_id().with("hit"), egui::Sense::click_and_drag())
+        })
         .inner;
     if resp.double_clicked() && !maximized {
         action = TitleAction::ToggleMax;
     }
 
-    if active && pressed {
-        // 上一次拖动的结束事件可能丢了（切窗口/跨屏松手）：新的按下重新锚定
-        if let (Some(p), Some(v)) = (ptr_local, vpos) {
-            // 注意：ctx.input 必须在 data_mut 之前取，否则同一把锁嵌套 → 死锁
-            let now = ctx.input(|i| i.time);
-            ctx.data_mut(|d| {
-                d.insert_temp(start_id, ptr.unwrap_or(p));
-                d.insert_temp(vpos_id, v);
-                d.insert_temp(id.with("since"), now);
-            });
-        }
+    // 结束：失焦（切窗口后松手收不到 Released）也必须中止，否则状态卡在"拖动中"
+    if active && (released || !down || !focused) {
+        ctx.data_mut(|d| {
+            d.remove_temp::<bool>(drag_id);
+            d.remove_temp::<egui::Pos2>(start_id);
+            d.remove_temp::<egui::Pos2>(vpos_id);
+        });
         return action;
     }
+
     if !active {
         if pressed && !maximized {
-            if let (Some(p), Some(v)) = (ptr_local, vpos) {
+            if let Some(p) = ptr_local {
                 if rect.contains(p) {
-                    let now = ctx.input(|i| i.time);
-                    ctx.data_mut(|d| {
-                        d.insert_temp(drag_id, true);
-                        d.insert_temp(start_id, ptr.unwrap_or(p));
-                        d.insert_temp(vpos_id, v);
-                        d.insert_temp(id.with("since"), now);
-                    });
+                    if let Some(v) = ctx.input(|i| i.viewport().outer_rect).map(|r| r.min) {
+                        // ctx.input 必须在 data_mut 之前取，否则同一把锁嵌套 → 死锁
+                        let g0 = ptr.unwrap_or(p);
+                        ctx.data_mut(|d| {
+                            d.insert_temp(drag_id, true);
+                            d.insert_temp(start_id, g0);
+                            d.insert_temp(vpos_id, v);
+                        });
+                    }
                 }
             }
         }
-    } else if down {
-        let st = ctx.data(|d| d.get_temp::<Pos2>(start_id))
-            .zip(ctx.data(|d| d.get_temp::<Pos2>(vpos_id)));
-        if let (Some((g0, v0)), Some(g1)) = (st, ptr) {
-            if (g1 - g0).length() > 1.0 {
-                ctx.send_viewport_cmd(ViewportCommand::OuterPosition(v0 + (g1 - g0)));
-            }
-        }
-    }
-    if std::env::var_os("LNZIP_DEBUG").is_some() && (active || pressed) {
-        eprintln!("[drag] active={active} pressed={pressed} down={down} released={released} ptr={:?}", ptr);
-    }
-    // 窗口失焦时必须中止拖动：X11 下"按住标题栏时切走窗口"不会送来 mouseup，
-    // 于是 active/down 永远为真 → 每帧继续发 OuterPosition，窗口跟着指针乱跑，
-    // 用户看到的就是「界面点不动」（实测复现路径：按住标题栏 → 切到文件管理器 → 切回）。
-    let focused = ctx.input(|i| i.focused);
-    if active && !focused {
-        if std::env::var_os("LNZIP_DEBUG").is_some() {
-            eprintln!("[drag] 窗口失焦 → 中止拖动");
-        }
-        ctx.data_mut(|d| {
-            d.remove_temp::<bool>(drag_id);
-            d.remove_temp::<Pos2>(start_id);
-            d.remove_temp::<Pos2>(vpos_id);
-        });
         return action;
     }
-    if active {
-        let since: f64 = ctx.data(|d| d.get_temp(id.with("since")).unwrap_or(0.0));
-        let now = ctx.input(|i| i.time);
-        if since > 0.0 && now - since > 5.0 {
-            if std::env::var_os("LNZIP_DEBUG").is_some() {
-                eprintln!("[drag] 拖动超时 → 清状态");
-            }
-            ctx.data_mut(|d| {
-                d.remove_temp::<bool>(drag_id);
-                d.remove_temp::<Pos2>(start_id);
-                d.remove_temp::<Pos2>(vpos_id);
-                d.remove_temp::<f64>(id.with("since"));
-            });
-            return action;
+
+    // 拖动中：窗口位置 = 按下时的窗口位置 + 指针屏幕位移
+    let st = ctx
+        .data(|d| d.get_temp::<egui::Pos2>(start_id))
+        .zip(ctx.data(|d| d.get_temp::<egui::Pos2>(vpos_id)));
+    if let (Some((g0, v0)), Some(g1)) = (st, ptr) {
+        let d = g1 - g0;
+        if d.length() > 0.0 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(v0 + d));
         }
     }
-    if active && (released || !down) {
-        ctx.data_mut(|d| {
-            d.remove_temp::<bool>(drag_id);
-            d.remove_temp::<Pos2>(start_id);
-            d.remove_temp::<Pos2>(vpos_id);
-        });
-    }
+    let _ = now;
     action
 }
 
