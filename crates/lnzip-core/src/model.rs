@@ -234,6 +234,24 @@ pub fn format_filetime(filetime: u64) -> String {
     )
 }
 
+/// 当前本地时间 → "YYYYmmddHHMMSS"（用于临时目录名，精确到秒）
+pub fn local_now_stamp() -> String {
+    let unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let t = unix + local_utc_offset_secs();
+    let days = t.div_euclid(86_400);
+    let secs = t.rem_euclid(86_400);
+    let (y, m, d) = civil_from_days(days);
+    format!(
+        "{y:04}{m:02}{d:02}{:02}{:02}{:02}",
+        secs / 3600,
+        (secs % 3600) / 60,
+        secs % 60
+    )
+}
+
 fn local_utc_offset_secs() -> i64 {
     // 用 libc::localtime_r 拿 tm_gmtoff 最稳，但这里避免引入 libc 依赖：
     // 读 /etc/localtime 太复杂，退化为按 TZ 环境变量或系统默认（Asia/Shanghai=+8）
