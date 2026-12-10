@@ -268,6 +268,7 @@ pub fn combo_box_w(
 
 /// 同 `combo_box_w`，另外可以指定弹出列表的**左边界**（默认与控件左对齐）。
 /// 用在「输入框 + 小箭头」这种组合控件上：列表应当对齐输入框左侧、覆盖整行宽度。
+#[allow(clippy::too_many_arguments)] // 弹出位置/宽度都要能指定，拆结构体反而更难用
 pub fn combo_box_at(
     ui: &mut Ui,
     rect: Rect,
