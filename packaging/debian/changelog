@@ -1,3 +1,11 @@
+lnzip (1.4.8-1) unstable; urgency=medium
+
+  * 解压目标的历史下拉**弹出列表对齐输入框左边界**、宽度覆盖整行（输入框 + 箭头），
+    不再从箭头处往右溢出到对话框外。新增 `combo_box_at`（可指定弹出左边界），
+    `combo_box_w` 退化为它的薄封装。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Tue, 09 Dec 2026 19:40:00 +0800
+
 lnzip (1.4.7-1) UNRELEASED; urgency=medium
 
   * 解压框目标路径行对齐：输入框 + 历史箭头 + 浏览… 三段的右边界与下方

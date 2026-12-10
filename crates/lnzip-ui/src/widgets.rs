@@ -263,6 +263,21 @@ pub fn combo_box_w(
     enabled: bool,
     popup_w: Option<f32>,
 ) -> Option<usize> {
+    combo_box_at(ui, rect, id_salt, items, current, enabled, popup_w, None)
+}
+
+/// 同 `combo_box_w`，另外可以指定弹出列表的**左边界**（默认与控件左对齐）。
+/// 用在「输入框 + 小箭头」这种组合控件上：列表应当对齐输入框左侧、覆盖整行宽度。
+pub fn combo_box_at(
+    ui: &mut Ui,
+    rect: Rect,
+    id_salt: &str,
+    items: &[String],
+    current: usize,
+    enabled: bool,
+    popup_w: Option<f32>,
+    popup_left: Option<f32>,
+) -> Option<usize> {
     let id = ui.make_persistent_id(("combo_box", id_salt, rect.left() as i32, rect.top() as i32));
     let mut open: bool = ui.data(|d| d.get_temp(id).unwrap_or(false));
     let shown = items.get(current).map(|s| s.as_str()).unwrap_or("");
@@ -279,7 +294,7 @@ pub fn combo_box_w(
         let item_h = MENU_POPUP_ITEM_H;
         let max_h = item_h * items.len().min(12) as f32 + 4.0;
         let panel = Rect::from_min_size(
-            pos2(rect.left(), rect.bottom() + 1.0),
+            pos2(popup_left.unwrap_or(rect.left()), rect.bottom() + 1.0),
             vec2(popup_w.unwrap_or(rect.width()), max_h),
         );
         let hot = ui.input(|i| i.pointer.hover_pos()).and_then(|hp| {

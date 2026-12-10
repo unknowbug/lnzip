@@ -155,7 +155,11 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut ExtractDialog, rect: Rec
         let hist: Vec<String> = app.settings.extract_history.clone();
         if !hist.is_empty() {
             let cur = hist.iter().position(|h| h == &d.dest).unwrap_or(0);
-            if let Some(i) = w::combo_box_w(ui, arrow, "extract-hist", &hist, cur, true, Some(360.0)) {
+            // 列表对齐输入框左边界、宽度覆盖整行（输入框 + 箭头），与 WinRAR 一致
+            let pw = arrow.right() - e0.left();
+            if let Some(i) =
+                w::combo_box_at(ui, arrow, "extract-hist", &hist, cur, true, Some(pw), Some(e0.left()))
+            {
                 d.dest = hist[i].clone();
             }
         }
