@@ -1,3 +1,12 @@
+lnzip (1.4.11-1) unstable; urgency=medium
+
+  * 拼接 ZIP 的识别从 **22 秒降到 3 毫秒**：原来「全文件扫描找 EOCD」排在
+    廉价判定之前，打开一个 3.1 GB 的伪装包要先从头扫到尾。现在先做
+    「尾部 64 KB 窗口 → EOCD → 反推 ZIP 起点」的 O(1) 判定（与 WinRAR 同一思路），
+    全文件扫描只作最后兜底。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Tue, 09 Dec 2026 22:10:00 +0800
+
 lnzip (1.4.10-1) unstable; urgency=medium
 
   * 支持「ZIP 夹在中间」的伪装包（前缀 + ZIP + 尾巴），此前只认「ZIP 在末尾」

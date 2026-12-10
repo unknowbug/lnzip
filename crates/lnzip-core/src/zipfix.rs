@@ -431,19 +431,6 @@ pub fn analyze(path: &Path) -> io::Result<Option<ZipFix>> {
         }
     }
 
-    // --- 形态 B：ZIP 在前，尾部拖着别的数据 ---
-    if let Some(e) = scan_embedded_eocd(&mut f, size)? {
-        let keep = e.pos + EOCD_MIN; // 无注释（有注释时也按 22 起算，下面的校验会兜住）
-        if keep < size {
-            let hint = hint_of(&mut f, keep, 64);
-            return Ok(Some(ZipFix::Trailing(JunkTrailer {
-                file_size: size,
-                keep_len: keep,
-                entries: e.entries,
-                hint,
-            })));
-        }
-    }
     // --- 形态 C：前缀 + ZIP + 尾巴（伪装视频里塞 ZIP 的常见形态） ---
     if let Some(e) = find_eocd_middle(&mut f, size)? {
         let end = e.pos + EOCD_MIN + e.comment_len;
@@ -459,6 +446,19 @@ pub fn analyze(path: &Path) -> io::Result<Option<ZipFix>> {
         }
     }
 
+    // --- 形态 B（兜底，代价是全文件扫描）：ZIP 在前，尾部拖着别的数据 ---
+    if let Some(e) = scan_embedded_eocd(&mut f, size)? {
+        let keep = e.pos + EOCD_MIN; // 无注释（有注释时也按 22 起算，下面的校验会兜住）
+        if keep < size {
+            let hint = hint_of(&mut f, keep, 64);
+            return Ok(Some(ZipFix::Trailing(JunkTrailer {
+                file_size: size,
+                keep_len: keep,
+                entries: e.entries,
+                hint,
+            })));
+        }
+    }
     Ok(None)
 }
 
