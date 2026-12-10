@@ -1,3 +1,12 @@
+lnzip (1.4.12-1) unstable; urgency=medium
+
+  * 解压目标默认值修正：**优先用上次的解压路径**（历史第一条），
+    没有再回落到「档案所在文件夹」/「当前目录/档案名」。
+    主窗口解压框与右键面板（`--extract`）都按此规则。
+  * 滚轮方向改为与列表一致：向下 = 更早的一条，向上 = 回到更新的一条。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Tue, 09 Dec 2026 22:50:00 +0800
+
 lnzip (1.4.11-1) unstable; urgency=medium
 
   * 拼接 ZIP 的识别从 **22 秒降到 3 毫秒**：原来「全文件扫描找 EOCD」排在

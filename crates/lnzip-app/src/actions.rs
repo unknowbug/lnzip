@@ -1536,7 +1536,8 @@ impl App {
             .parent()
             .map(|p| p.to_path_buf())
             .unwrap_or_else(|| self.cwd.clone());
-        let d = crate::dialogs_extract::ExtractDialog::build_for(archive, base);
+        let last = self.settings.extract_history.first().cloned();
+        let d = crate::dialogs_extract::ExtractDialog::build_for(archive, base, last);
         self.push_dialog(Dialog::Extract(Box::new(d)));
     }
 

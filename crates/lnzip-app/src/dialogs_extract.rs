@@ -32,7 +32,7 @@ pub struct ExtractDialog {
 
 impl ExtractDialog {
     /// 命令行 `--extract <档案>`：不经列表直接给这个档案开解压对话框
-    pub fn build_for(archive: PathBuf, base: PathBuf) -> Self {
+    pub fn build_for(archive: PathBuf, base: PathBuf, last_used: Option<String>) -> Self {
         let stem = archive
             .file_stem()
             .map(|s| s.to_string_lossy().to_string())
@@ -40,7 +40,11 @@ impl ExtractDialog {
         // 默认目标 = 档案所在目录/<stem>，与 WinRAR 一致。
         // **不**按内容拍平：档案里存的是 `A269/…`，解到 `…/A269` 下就该得到
         // `…/A269/A269/…`（用户口径：那才是正确结构）。
-        let dest = base.join(&stem);
+        // 默认目标：上次用过的解压路径（由调用方传入）；没有则「档案所在目录/<stem>」
+        let dest = match last_used {
+            Some(h) if !h.is_empty() => PathBuf::from(h),
+            _ => base.join(&stem),
+        };
         let mut tree: Vec<(String, PathBuf)> = Vec::new();
         for (label, p) in [
             ("主目录", sys::home()),
@@ -95,13 +99,18 @@ impl ExtractDialog {
         // 在档案管理器中打开档案后点「解压」：默认目标 = **档案所在文件夹**，
         // 不再自动补一层 `<档案名>/`（用户口径）。未打开档案（对列表里的压缩文件
         // 解压）时仍用 `当前目录/<档案名>`。
-        let dest = match &app.archive {
-            Some(a) => a
-                .path
-                .parent()
-                .map(|p| p.to_path_buf())
-                .unwrap_or_else(|| app.cwd.clone()),
-            None => app.cwd.join(&stem),
+        // 默认目标：**上次用过的解压路径**（历史第一条）；没有历史时才回落到
+        // 「档案所在文件夹」（档案已打开）或「当前目录/<档案名>」。
+        let dest = match app.settings.extract_history.first() {
+            Some(h) => PathBuf::from(h),
+            None => match &app.archive {
+                Some(a) => a
+                    .path
+                    .parent()
+                    .map(|p| p.to_path_buf())
+                    .unwrap_or_else(|| app.cwd.clone()),
+                None => app.cwd.join(&stem),
+            },
         };
         let mut tree: Vec<(String, PathBuf)> = Vec::new();
         for (label, p) in [
@@ -165,10 +174,11 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut ExtractDialog, rect: Rec
                     None => 0,
                     Some(i) => {
                         if dy > 0.0 {
-                            // 向上滚：往更早的历史走
-                            (i + 1).min(hist.len() - 1)
-                        } else {
+                            // 向上滚：回到更新的一条（列表里往上）
                             i.saturating_sub(1)
+                        } else {
+                            // 向下滚：往列表里更早的一条走
+                            (i + 1).min(hist.len() - 1)
                         }
                     }
                 };
