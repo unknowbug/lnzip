@@ -20,7 +20,7 @@ use std::path::Path;
 
 /// 本程序自己的暂存目录：`~/.cache/lnzip/stage-<pid>`。
 /// 放在缓存里而不是用户目标目录里——提根时不会在目标里留下空目录。
-pub fn cache_stage_dir() -> std::path::PathBuf {
+pub fn fallback_stage() -> std::path::PathBuf {
     let base = std::env::var_os("XDG_CACHE_HOME")
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".cache")))
@@ -30,8 +30,8 @@ pub fn cache_stage_dir() -> std::path::PathBuf {
 }
 
 /// 只清理**我们自己**的 `~/.cache/lnzip/stage-<数字>` 目录。
-pub fn remove_own_cache_dir(path: &Path) -> bool {
-    let cache = cache_stage_dir();
+pub fn clean_fallback_stage(path: &Path) -> bool {
+    let cache = fallback_stage();
     let Some(cache_root) = cache.parent() else { return false };
     let Some(parent) = path.parent() else { return false };
     let Some(name) = path.file_name().and_then(|s| s.to_str()) else { return false };
@@ -176,6 +176,82 @@ fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
         std::fs::copy(src, dst)?;
         Ok(())
     }
+}
+
+
+
+// ---------------------------------------------------------------------------
+// 以下是"确实需要落地文件"的少数场景，统一收口在这里，产品其它地方不许自己搞。
+// ---------------------------------------------------------------------------
+
+/// 以 0600 权限原子写本程序自己的配置文件（tmp → rename）。
+pub fn atomic_write_private(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    {
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .open(&tmp)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
+        f.write_all(contents)?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, path)
+}
+
+/// 估算功能用的临时档案路径（本程序命名空间内）。
+pub fn estimate_temp() -> std::path::PathBuf {
+    own_temp_dir().join(format!("lnzip-estimate-{}.7z", std::process::id()))
+}
+
+fn own_temp_dir() -> std::path::PathBuf {
+    std::env::temp_dir()
+}
+
+/// 原子写（先写同目录临时文件再改名）——只用于**本程序自己的配置文件**。
+pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut tmp = path.to_path_buf();
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_string())
+        .unwrap_or_default();
+    tmp.set_extension(format!("{ext}.tmp"));
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path)
+}
+
+/// 备份本程序自己的配置（`x.ini` → `x.ini.bak`）。
+pub fn backup_own_config(path: &Path) -> std::io::Result<()> {
+    let mut bak = path.to_path_buf();
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_string())
+        .unwrap_or_default();
+    bak.set_extension(format!("{ext}.bak"));
+    std::fs::copy(path, &bak).map(|_| ())
+}
+
+/// 「查看」功能需要把单个条目落到一个真实文件才能交给外部查看器。
+/// 目录固定在本程序命名空间下：`<cache>/lnzip/view-<pid>/`。
+pub fn view_dir() -> std::path::PathBuf {
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".cache")))
+        .unwrap_or_else(std::env::temp_dir)
+        .join("lnzip");
+    base.join(format!("view-{}", std::process::id()))
+}
+
+/// 创建符号链接（解压档案里的 symlink 条目时用）。
+#[cfg(unix)]
+pub fn create_symlink(target: &Path, at: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, at)
 }
 
 #[cfg(test)]

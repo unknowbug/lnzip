@@ -1,3 +1,17 @@
+lnzip (2.0.1-1) unstable; urgency=medium
+
+  * 按格式能力分流（实测 libarchive 3.7.4 的缺口）：
+    · libarchive 能解的：zip（含 ZipCrypto/AES-256 加密）、未加密 7z、
+      tar/tar.gz/tar.xz/tar.bz2、未加密 rar（4/5）→ 走进程内解压；
+    · libarchive 解不了的：**内容加密的 7z**、**头加密的 7z**、**加密 RAR**、
+      分卷（.001/.partN）→ 自动回落 `7z` / `unrar` 后端，并在日志里说明原因；
+      回落路径的暂存放在 `~/.cache/lnzip/stage-<pid>`（我们自己的命名空间），
+      搬完只清理这个目录，**不触碰用户任何路径**。
+  * `extract::Error` 区分 `Unsupported`（换后端可解决）与 `Failed`（真失败），
+    回落决策由这个分类驱动，不再靠字符串猜。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Thu, 11 Dec 2026 09:20:00 +0800
+
 lnzip (2.0.0-1) unstable; urgency=medium
 
   * **解压改为进程内实现（libarchive）**，不再调用 `7z` 子进程解压：

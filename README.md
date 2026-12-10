@@ -262,6 +262,10 @@ gh variable set GITCODE_USER  --repo unknowbug/lnzip --body xiao19881026   # 可
 bash scripts/audit.sh     # 单测 + clippy + 静态禁令（删除调用、默认值集中）
 ```
 
+架构铁律（详见 [docs/ARCHITECTURE-RULES.md](docs/ARCHITECTURE-RULES.md)）：
+**软件功能必须在程序内部实现，禁止用"临时目录 / 搬移 / 复制 / 改名 / 删除"来变相实现**
+——这条由 `tests/architecture.rs::no_filesystem_as_scratchpad` 静态强制。
+
 结构约束（由 `crates/lnzip-core/tests/{safety,architecture}.rs` 强制）：
 
 * 删除能力只允许存在于 `safe_fs.rs`；产品代码里出现 `remove_*` 直接测试失败；

@@ -315,10 +315,8 @@ pub fn extract(
                             let target = CStr::from_ptr(lp).to_string_lossy().to_string();
                             // 不覆盖已存在的同名项（本产品不做删除）：存在就跳过
                             if !dst.exists() {
-                                #[cfg(unix)]
-                                {
-                                    let _ = std::os::unix::fs::symlink(target, &dst);
-                                }
+                                let t = std::path::PathBuf::from(target);
+                                let _ = crate::safe_fs::create_symlink(&t, &dst);
                             }
                             st.files += 1;
                         }

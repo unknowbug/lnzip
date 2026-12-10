@@ -10,6 +10,37 @@ use crate::la;
 use crate::safe_fs::Existing;
 use std::path::{Path, PathBuf};
 
+/// 解压错误：区分"这条路不支持"与"真的失败"。
+#[derive(Debug, Clone)]
+pub enum Error {
+    /// libarchive 不支持（加密 7z / 加密头 / 分卷…）→ 上层换 7z/unrar 后端
+    Unsupported(String),
+    /// 真失败
+    Failed(String),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Unsupported(m) | Error::Failed(m) => write!(f, "{m}"),
+        }
+    }
+}
+
+/// libarchive 的"能力不足"类错误（换后端即可解决）
+fn classify(msg: &str) -> Error {
+    let l = msg.to_lowercase();
+    let unsupported = l.contains("not supported")
+        || l.contains("unsupported")
+        || l.contains("truncated input file")
+        || l.contains("encrypted");
+    if unsupported {
+        Error::Unsupported(msg.to_string())
+    } else {
+        Error::Failed(msg.to_string())
+    }
+}
+
 pub struct Plan<'a> {
     pub archive: &'a Path,
     pub dest: &'a Path,
@@ -92,7 +123,7 @@ fn unique_name(p: &Path) -> PathBuf {
 }
 
 /// 真正解压。`progress` 收到累计字节数。
-pub fn extract(p: &Plan, progress: impl FnMut(u64)) -> Result<Report, String> {
+pub fn extract(p: &Plan, progress: impl FnMut(u64)) -> Result<Report, Error> {
     let anchor = crate::selection::anchor(p.selection);
     let mut rep = Report {
         anchor: anchor.clone(),
@@ -124,7 +155,8 @@ pub fn extract(p: &Plan, progress: impl FnMut(u64)) -> Result<Report, String> {
             la::Action::Write(target)
         },
         progress,
-    )?;
+    )
+    .map_err(|e| classify(&e))?;
 
     rep.files = stats.files;
     rep.dirs = stats.dirs;

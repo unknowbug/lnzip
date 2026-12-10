@@ -7,7 +7,7 @@
 //!
 //! 本文件检查的是**结构**，不是行为：它保证"想改行为必须改在唯一那个地方"。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn root() -> PathBuf {
     let mut p = PathBuf::from(env!("CARGO_MANIFEST_DIR")); // <root>/crates/lnzip-core
@@ -18,6 +18,21 @@ fn root() -> PathBuf {
 
 fn read(rel: &str) -> String {
     std::fs::read_to_string(root().join(rel)).unwrap_or_else(|e| panic!("读不到 {rel}: {e}"))
+}
+
+fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            if p.file_name().and_then(|s| s.to_str()) == Some("target") {
+                continue;
+            }
+            collect_rs(&p, out);
+        } else if p.extension().and_then(|s| s.to_str()) == Some("rs") {
+            out.push(p);
+        }
+    }
 }
 
 fn count(hay: &str, needle: &str) -> usize {
@@ -127,5 +142,73 @@ fn dialogs_have_a_single_draw_path() {
     assert!(
         shell.contains("retain(|d| !matches!(d, Dialog::None))"),
         "空对话框占位清理不能删（它是防「整界面输入失效」的兜底）"
+    );
+}
+
+/// 铁律：**软件功能必须在程序内部实现，不许拿文件系统当草稿纸**。
+///
+/// 具体禁止（产品代码，tests/ 与 safe_fs.rs 除外）：
+/// * 搬移/复制/改名：`fs::rename` / `fs::copy` / `hard_link` / `symlink`
+/// * 任何删除：`remove_file` / `remove_dir` / `remove_dir_all`
+/// * 临时目录与暂存目录：`env::temp_dir` / `cache_stage` / `staging` / `stage-`
+///
+/// 允许的只有"写目标文件本身"：`File::create` / `create_dir_all` / `write_all`。
+/// 事故背景：曾用"解到暂存目录再搬上去"变相实现"条目提根"，其中清理逻辑把
+/// 用户目标目录 rm -rf 掉（1.1 TB 数据损失）。规则就是由此而来。
+#[test]
+fn no_filesystem_as_scratchpad() {
+    let root = root();
+    let mut files = Vec::new();
+    collect_rs(&root.join("crates"), &mut files);
+    let bans = [
+        "fs::rename(",
+        "fs::copy(",
+        "fs::hard_link(",
+        "os::unix::fs::symlink(",
+        "remove_file(",
+        "remove_dir(",
+        "remove_dir_all(",
+        "env::temp_dir(",
+        "cache_stage",
+        "staging_dir",
+        "stage-",
+    ];
+    let allowed_files = [
+        "crates/lnzip-core/src/safe_fs.rs",  // 唯一的受控出口（见文件头说明）
+    ];
+    let mut offenders: Vec<String> = Vec::new();
+    for f in &files {
+        let rel = f
+            .strip_prefix(&root)
+            .unwrap_or(f)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if rel.contains("/tests/") || allowed_files.iter().any(|a| rel.ends_with(a)) {
+            continue;
+        }
+        let Ok(src) = std::fs::read_to_string(f) else { continue };
+        let test_start = src.find("mod tests {").map(|i| src[..i].matches('\n').count());
+        for (ln, line) in src.lines().enumerate() {
+            if let Some(t0) = test_start {
+                if ln >= t0 {
+                    break;
+                }
+            }
+            let code = line.split("//").next().unwrap_or("");
+            if code.trim_start().starts_with("///") || code.trim_start().starts_with("//!") {
+                continue;
+            }
+            for ban in bans {
+                if code.contains(ban) {
+                    offenders.push(format!("{rel}:{}: {}", ln + 1, line.trim()));
+                    break;
+                }
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "禁止用文件系统操作变相实现功能（搬移/复制/改名/删除/临时目录）：\n{}",
+        offenders.join("\n")
     );
 }

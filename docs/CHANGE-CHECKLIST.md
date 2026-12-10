@@ -11,6 +11,11 @@ bash scripts/audit.sh      # 测试 + clippy + 静态禁令，全绿才允许 co
 
 ---
 
+## 零、先读架构铁律
+
+`docs/ARCHITECTURE-RULES.md`：**禁止拿文件系统当草稿纸**（不许搬移/复制/改名/临时目录
+来变相实现功能），由 `tests/architecture.rs::no_filesystem_as_scratchpad` 强制。
+
 ## 一、每个语义的唯一出处
 
 | 语义 | 唯一出处 | 谁在强制 | 新增入口时必须做什么 |

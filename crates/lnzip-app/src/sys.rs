@@ -146,7 +146,7 @@ fn backup_before_write(path: &Path) {
         return;
     }
     let bak = path.with_extension("ini.bak");
-    if std::fs::copy(path, &bak).is_ok() {
+    if lnzip_core::safe_fs::backup_own_config(path).is_ok() {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -157,32 +157,13 @@ fn backup_before_write(path: &Path) {
 
 /// 以 0600 权限原子写入（先写 tmp 再 rename），避免崩溃时留下半截配置。
 pub fn write_private(path: &Path, contents: &str) {
-    use std::io::Write;
     // 写之前留一份上一版（口令条目和设置在同一文件里，误写一次就全没了）
     backup_before_write(path);
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    let write = || -> std::io::Result<()> {
-        let mut f = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .open(&tmp)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-        }
-        f.write_all(contents.as_bytes())?;
-        f.sync_all()?;
-        Ok(())
-    };
-    if write().is_ok() {
-        let _ = std::fs::rename(&tmp, path);
-    }
-    // 写失败时不再删除临时文件（本产品不做删除；残留的 .tmp 无害）
+    // 落盘细节收在 safe_fs（本程序唯一允许用"临时文件+改名"的地方）
+    let _ = lnzip_core::safe_fs::atomic_write_private(path, contents.as_bytes());
 }
 
 /// 一次性告警（同一进程内同类告警只打一次 stderr）

@@ -16,3 +16,4 @@
 
 # 本地备份
 Cargo.lock.bak
+vendor/
