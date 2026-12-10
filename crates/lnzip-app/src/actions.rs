@@ -251,6 +251,8 @@ impl App {
         let Some(ar) = &self.archive else { return };
         let archive = ar.path.clone();
         let name = row.entry.clone();
+        // 「查看」= 把这一条解到缓存查看目录，然后用系统默认程序打开。
+        // 目录按 pid 分开（safe_fs::view_dir 已带 pid），退出时由 safe_fs 清理自己的临时目录。
         let dir = lnzip_core::safe_fs::view_dir();
         let _ = std::fs::create_dir_all(&dir);
         let opts = ExtractOptions {
@@ -258,10 +260,22 @@ impl App {
             flat: true,
             ..Default::default()
         };
-        let target = dir.join(row.name.clone());
-        self.spawn_extract(archive, dir.clone(), vec![name], opts, false);
+        // flat 解压：落地名就是条目名（去掉路径）
+        let base = row
+            .name
+            .rsplit('/')
+            .next()
+            .unwrap_or(&row.name)
+            .to_string();
+        let target = dir.join(&base);
+        self.spawn_extract_with_post(
+            archive,
+            dir.clone(),
+            vec![name.clone()],
+            opts,
+            PostAction::OpenFile(target),
+        );
         self.msg = format!("查看 {}", row.name);
-        let _ = target;
     }
 
     // ---------------------------------------------------------------
@@ -547,6 +561,18 @@ impl App {
     }
 
     /// 唯一的解压启动实现；后端用 `Backend` 指定，调用方不可能再「传错 None」。
+    /// 「查看」用：解压单条到缓存目录，完成后用系统默认程序打开。
+    pub fn spawn_extract_with_post(
+        &mut self,
+        archive: PathBuf,
+        dest: PathBuf,
+        names: Vec<String>,
+        opts: ExtractOptions,
+        post: PostAction,
+    ) {
+        self.spawn_extract_impl(archive, dest, names, opts, Some(post), Backend::Auto);
+    }
+
     pub fn spawn_extract_with(
         &mut self,
         archive: PathBuf,
@@ -554,6 +580,19 @@ impl App {
         names: Vec<String>,
         opts: ExtractOptions,
         open_after: bool,
+        backend: Backend,
+    ) {
+        let post = if open_after { Some(PostAction::OpenDir(dest.clone())) } else { None };
+        self.spawn_extract_impl(archive, dest, names, opts, post, backend);
+    }
+
+    fn spawn_extract_impl(
+        &mut self,
+        archive: PathBuf,
+        dest: PathBuf,
+        names: Vec<String>,
+        opts: ExtractOptions,
+        post_override: Option<PostAction>,
         _backend: Backend,
     ) {
         let Some(_seven) = self.seven.clone() else {
@@ -565,7 +604,10 @@ impl App {
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default();
-        let post = if open_after { PostAction::OpenDir(dest.clone()) } else { PostAction::RefreshList };
+        let post = match post_override {
+            Some(p) => p,
+            None => PostAction::RefreshList,
+        };
         // 记住这次的目标目录（供解压框的下拉历史使用）
         {
             let d = dest.display().to_string();
@@ -580,12 +622,13 @@ impl App {
             eprintln!("[extract] names={:?}", names);
         }
         // 记住完整范围：口令错误重试时不能退化成「整档全量解压」
+        let open_dir_after = matches!(post, PostAction::OpenDir(_));
         self.pending_extract = Some(PendingExtract {
             archive: archive.clone(),
             dest: dest.clone(),
             names: names.clone(),
             opts: opts.clone(),
-            open_after,
+            open_after: open_dir_after,
         });
         // 选中条目时：工具解到目标内的暂存子目录，成功后在**后台线程**里把
         // 去掉公共父级后的根搬上来（WinRAR 行为：选中项成为根）。
@@ -629,7 +672,7 @@ impl App {
             post,
             Vec::new(),
             Some(archive.clone()),
-            if open_after { Some(dest.clone()) } else { None },
+            if open_dir_after { Some(dest.clone()) } else { None },
             move |_seven: SevenZip, cancel: Arc<AtomicBool>, tx: Sender<TaskEvent>| {
                 let ptx = tx.clone();
                 let total_b = total_bytes.max(1);
@@ -1143,6 +1186,19 @@ impl App {
             PostAction::RefreshList => {}
             PostAction::OpenDir(d) => {
                 let _ = d;
+            }
+            PostAction::OpenFile(f) => {
+                // 「查看」：解压成功后交给系统默认程序打开
+                if f.exists() {
+                    crate::sys::open_with_system(&f);
+                    self.msg = format!(
+                        "已用系统默认程序打开 {}（缓存：{}）",
+                        f.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
+                        f.parent().map(|p| p.display().to_string()).unwrap_or_default()
+                    );
+                } else {
+                    self.msg = "查看失败：文件没有解出".to_string();
+                }
             }
             _ => {}
         }

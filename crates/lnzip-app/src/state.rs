@@ -324,6 +324,8 @@ pub enum PostAction {
     None,
     RefreshList,
     OpenDir(PathBuf),
+    /// 解压成功后用系统默认程序打开这个文件（双击档案内文件「查看」用）
+    OpenFile(PathBuf),
 }
 
 /// 覆盖确认（WinRAR 的「询问覆盖」）：真正的冲突才问，目录同名合并不问。
