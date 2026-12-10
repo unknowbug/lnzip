@@ -47,7 +47,7 @@ fn stem_of(p: &Path) -> String {
 /// | 入口 | 规则 |
 /// |---|---|
 /// | [`EntryPoint::InAppDialog`] | 历史第一条（上次解压路径）；无历史 → 档案所在目录；再退到 `cwd/<档案名>` |
-/// | [`EntryPoint::RightClickPanel`] | 档案所在目录/`<档案名>`，**不看历史** |
+/// | [`EntryPoint::RightClickPanel`] | 档案所在目录本身（**不新建以档案名命名的文件夹**），不看历史 |
 /// | [`EntryPoint::ExtractHere`] | `cwd` 本身 |
 pub fn default_extract_dest(entry: EntryPoint, ctx: &DestCtx) -> PathBuf {
     match entry {
@@ -65,9 +65,10 @@ pub fn default_extract_dest(entry: EntryPoint, ctx: &DestCtx) -> PathBuf {
                 },
             }
         }
+        // 右键解压：直接解到档案所在的文件夹，**不再套一层 `<档案名>/`**
         EntryPoint::RightClickPanel => match ctx.archive {
-            Some(a) => a.parent().map(|p| p.join(stem_of(a))).unwrap_or_else(|| ctx.cwd.join(stem_of(a))),
-            None => ctx.cwd.join("解压"),
+            Some(a) => a.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| ctx.cwd.to_path_buf()),
+            None => ctx.cwd.to_path_buf(),
         },
         EntryPoint::ExtractHere => ctx.cwd.to_path_buf(),
     }
@@ -107,13 +108,12 @@ mod tests {
     }
 
     #[test]
-    fn right_click_ignores_history() {
+    fn right_click_extracts_into_archive_folder_without_stem() {
         let hist = vec!["/last/used".to_string()];
-        let c = ctx(Some(Path::new("/dl/A1960.7z")), Path::new("/dl"), &hist);
-        assert_eq!(
-            default_extract_dest(EntryPoint::RightClickPanel, &c),
-            PathBuf::from("/dl/A1960")
-        );
+        let c = ctx(Some(Path::new("/dl/A276.7z")), Path::new("/dl"), &hist);
+        let d = default_extract_dest(EntryPoint::RightClickPanel, &c);
+        assert_eq!(d, PathBuf::from("/dl"), "右键解压应落在档案所在文件夹本身");
+        assert!(!d.ends_with("A276"), "不能再新建以档案名命名的文件夹");
     }
 
     #[test]

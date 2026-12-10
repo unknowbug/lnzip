@@ -1,3 +1,12 @@
+lnzip (1.5.3-1) unstable; urgency=medium
+
+  * 修右键解压默认目标：右键「Lnzip 解压」/ `--extract` 直接解到**档案所在文件夹**，
+    不再新建以档案名命名的子文件夹（原来会给出 `…/Downloads/A276`，应为 `…/Downloads`）。
+  * `policy::default_extract_dest` 的入口规则表同步更新，并补测试
+    `right_click_extracts_into_archive_folder_without_stem`（断言结果不以档案名结尾）。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Wed, 10 Dec 2026 13:20:00 +0800
+
 lnzip (1.5.2-1) unstable; urgency=medium
 
   * 结构改造：把"同类 bug 反复出现在别的入口"这件事从靠记忆变成靠机器拦。
