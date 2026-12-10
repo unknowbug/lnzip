@@ -397,6 +397,8 @@ pub struct Settings {
     pub add_recurse: bool,
     /// 解压目标历史（下拉框用，最多 10 条，最新在前）
     pub extract_history: Vec<String>,
+    /// 解压时还原档案内时间戳与权限（默认 true）
+    pub extract_restore_meta: bool,
     pub add_store_paths: bool,
 }
 
@@ -435,6 +437,7 @@ impl Default for Settings {
             add_test_after: false,
             add_recurse: true,
             extract_history: Vec::new(),
+            extract_restore_meta: true,
             add_store_paths: false,
         }
     }

@@ -22,8 +22,20 @@ type FnItemU64 = unsafe extern "C" fn(*mut c_void, u32) -> u64;
 type FnItemU32 = unsafe extern "C" fn(*mut c_void, u32) -> u32;
 type PickPath = unsafe extern "C" fn(*mut c_void, u32) -> *mut c_char;
 type OnData = unsafe extern "C" fn(*mut c_void, u32, *const c_void, u32) -> u32;
-type FnExtract =
-    unsafe extern "C" fn(*mut c_void, PickPath, OnData, *mut c_void, *const c_char, *mut c_char, i32) -> i32;
+type OnDone = unsafe extern "C" fn(*mut c_void, u32);
+type FnExtract = unsafe extern "C" fn(
+    *mut c_void,
+    PickPath,
+    OnData,
+    OnDone,
+    *mut c_void,
+    *const c_char,
+    *mut c_char,
+    i32,
+    *mut u32,
+    *mut i32,
+    *mut u64,
+) -> i32;
 type FnClose = unsafe extern "C" fn(*mut c_void);
 
 #[derive(Clone, Copy)]
@@ -38,6 +50,7 @@ struct Api {
     item_crc: FnItemU32,
     item_packsize: FnItemU64,
     item_attrib: FnItemU32,
+    item_posix: FnItemU32,
     extract: FnExtract,
     close: FnClose,
 }
@@ -108,6 +121,7 @@ fn api() -> Result<&'static Api, String> {
                 item_crc: take!("lz_item_crc", FnItemU32),
                 item_packsize: take!("lz_item_packsize", FnItemU64),
                 item_attrib: take!("lz_item_attrib", FnItemU32),
+                item_posix: take!("lz_item_posix_attrib", FnItemU32),
                 extract: take!("lz_extract", FnExtract),
                 close: take!("lz_close", FnClose),
             };
@@ -144,6 +158,8 @@ pub struct Entry {
     pub crc: u32,
     pub pack_size: u64,
     pub attrib: u32,
+    /// POSIX 权限位（mode & 0o7777），0 表示无
+    pub posix_attrib: u32,
 }
 
 struct HandleGuard(*mut c_void, FnClose);
@@ -224,6 +240,7 @@ pub fn entries(archive: &Path, password: Option<&str>) -> Result<Vec<Entry>, Str
             crc: unsafe { (a.item_crc)(h.0, i) },
             pack_size: unsafe { (a.item_packsize)(h.0, i) },
             attrib: unsafe { (a.item_attrib)(h.0, i) },
+            posix_attrib: unsafe { (a.item_posix)(h.0, i) },
         });
     }
     Ok(out)
@@ -238,6 +255,8 @@ pub struct Plan<'a> {
     pub dest: &'a Path,
     pub password: Option<&'a str>,
     pub existing: Existing,
+    /// 还原档案内的时间戳与权限（默认 true，与 WinRAR 一致）
+    pub restore_meta: bool,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -295,8 +314,13 @@ struct Ctx {
     dest: PathBuf,
     anchor: String,
     existing: Existing,
+    restore_meta: bool,
+    entries_meta: Vec<(u64, u32)>,
     report: Report,
     current: Option<std::fs::File>,
+    pending: Option<PathBuf>,      // 已决定路径但还没创建文件（等第一条数据）
+    last_target: Option<PathBuf>,  // 当前条目最终落盘路径
+    pending_index: u32,
     current_target: Vec<u8>, // CString 缓冲（含结尾 NUL）
     progress: Option<Box<dyn FnMut(u64)>>,
     error: Option<String>,
@@ -350,6 +374,28 @@ impl Ctx {
     }
 }
 
+/// 还原时间戳与权限（只在条目成功解出后调用）
+fn apply_meta(path: &Path, filetime: u64, mode: u32) {
+    if mode != 0 {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode & 0o7777));
+        }
+    }
+    if filetime > 0 {
+        // FILETIME(1601) → UNIX 纪元秒
+        let secs = filetime as i64 / 10_000_000 - 11_644_473_600;
+        if secs > 0 {
+            let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs as u64);
+            if let Ok(f) = std::fs::OpenOptions::new().write(true).open(path) {
+                let times = std::fs::FileTimes::new().set_modified(when);
+                let _ = f.set_times(times);
+            }
+        }
+    }
+}
+
 /// 真正解压。`progress` 收到累计字节。
 ///
 /// 实现要点：C 侧回调里不能借用 Rust 的借用检查，所以用 `Ctx` 放状态、
@@ -358,7 +404,10 @@ pub fn extract(plan: &Plan, progress: impl FnMut(u64) + 'static) -> Result<Repor
     let (h, a) = open_archive(plan.archive, plan.password)?;
     let entries = entries(plan.archive, plan.password)?;
     let anchor = crate::selection::anchor(plan.selection);
+    let entries_meta: Vec<(u64, u32)> = entries.iter().map(|e| (e.mtime, e.posix_attrib)).collect();
     let mut ctx = Ctx {
+        entries_meta,
+        restore_meta: plan.restore_meta,
         dest: plan.dest.to_path_buf(),
         anchor: anchor.clone(),
         existing: plan.existing,
@@ -367,6 +416,9 @@ pub fn extract(plan: &Plan, progress: impl FnMut(u64) + 'static) -> Result<Repor
             ..Default::default()
         },
         current: None,
+        pending: None,
+        last_target: None,
+        pending_index: 0,
         current_target: Vec::new(),
         progress: Some(Box::new(progress)),
         error: None,
@@ -389,14 +441,13 @@ pub fn extract(plan: &Plan, progress: impl FnMut(u64) + 'static) -> Result<Repor
                     let _ = std::fs::create_dir_all(&target);
                     ctx.current = None;
                 } else {
-                    match std::fs::File::create(&target) {
-                        Ok(f) => ctx.current = Some(f),
-                        Err(e) => {
-                            ctx.error = Some(format!("写入 {} 失败：{e}", target.display()));
-                            ctx.current = None;
-                            return std::ptr::null_mut();
-                        }
-                    }
+                    // 惰性创建：等第一条数据到达才建文件。
+                    // 这样"解密失败/CRC 错误"的条目不会在磁盘上留下 0 字节残骸
+                    // （用户实测过：解压失败却留下一个 0 字节的同名文件）。
+                    ctx.current = None;
+                    ctx.pending = Some(target.clone());
+                    ctx.last_target = Some(target.clone());
+                    ctx.pending_index = index;
                 }
                 let s = CString::new(target.to_string_lossy().as_bytes()).unwrap_or_default();
                 ctx.current_target = s.into_bytes_with_nul();
@@ -412,6 +463,17 @@ pub fn extract(plan: &Plan, progress: impl FnMut(u64) + 'static) -> Result<Repor
     unsafe extern "C" fn data_cb(user: *mut c_void, _idx: u32, data: *const c_void, len: u32) -> u32 {
         let ctx = &mut *(user as *mut Ctx);
         use std::io::Write;
+        if ctx.current.is_none() {
+            if let Some(p) = ctx.pending.take() {
+                match std::fs::File::create(&p) {
+                    Ok(f) => ctx.current = Some(f),
+                    Err(e) => {
+                        ctx.error = Some(format!("写入 {} 失败：{e}", p.display()));
+                        return 0;
+                    }
+                }
+            }
+        }
         if let Some(f) = ctx.current.as_mut() {
             let slice = std::slice::from_raw_parts(data as *const u8, len as usize);
             if f.write_all(slice).is_err() {
@@ -425,21 +487,49 @@ pub fn extract(plan: &Plan, progress: impl FnMut(u64) + 'static) -> Result<Repor
         1
     }
 
+    unsafe extern "C" fn done_cb(user: *mut c_void, index: u32) {
+        let ctx = &mut *(user as *mut Ctx);
+        let mut path = ctx.pending.take();
+        if let Some(p) = &path {
+            let _ = std::fs::File::create(p);   // 零字节条目的正常落地
+        }
+        if path.is_none() {
+            // 已经写过数据：路径记在 last_target 里
+            path = ctx.last_target.clone();
+        }
+        ctx.current = None;                      // 关闭该条目的文件句柄
+        if !ctx.restore_meta {
+            return;
+        }
+        if let (Some(p), Some((mtime, mode))) =
+            (path, ctx.entries_meta.get(index as usize).copied())
+        {
+            apply_meta(&p, mtime, mode);
+        }
+    }
+
     let user = &mut ctx as *mut Ctx as *mut c_void;
     let cpw = plan
         .password
         .filter(|p| !p.is_empty())
         .and_then(|p| CString::new(p).ok());
     let mut err = [0i8; 512];
+    let mut item_errors: u32 = 0;
+    let mut first_error: i32 = 0;
+    let mut written: u64 = 0;
     let rc = unsafe {
         (a.extract)(
             h.0,
             pick_cb,
             data_cb,
+            done_cb,
             user,
             cpw.as_ref().map(|c| c.as_ptr()).unwrap_or(std::ptr::null()),
             err.as_mut_ptr() as *mut c_char,
             err.len() as i32,
+            &mut item_errors,
+            &mut first_error,
+            &mut written,
         )
     };
     // 统计：文件/目录数由 pick 阶段累计
@@ -447,6 +537,47 @@ pub fn extract(plan: &Plan, progress: impl FnMut(u64) + 'static) -> Result<Repor
     ctx.report.dirs = ctx.picked_dirs;
     if let Some(e) = ctx.error.take() {
         return Err(e);
+    }
+    // 逐条目错误（7-Zip 用 SetOperationResult 上报，Extract 本身仍可能返回 S_OK）
+    if item_errors > 0 {
+        // NOperationResult: 0=OK 1=方法不支持 2=数据错误 3=CRC 错误 4=不可用 5=提前结束
+        //                   6=尾部多余 7=不是档案 8=头部错误 9=口令错误
+        let hint = match first_error {
+            9 => "口令错误",
+            3 => "CRC 校验失败",
+            2 => "数据错误",
+            1 => "压缩方法不受支持",
+            5 => "档案被截断",
+            _ => "条目解压失败",
+        };
+        let need_pw = first_error == 9
+            || (plan.password.is_none() && (first_error == 2 || first_error == 3));
+        if need_pw {
+            return Err("需要密码（口令错误或未提供）".to_string());
+        }
+        return Err(format!(
+            "{hint}：{item_errors} 个条目未能正确解出（共写入 {written} 字节）"
+        ));
+    }
+    // 期望字节数 vs 实际写入：明显不符也要报，别让用户拿到半截文件还不知道
+    if let Some(entries) = ctx.entries.as_ref() {
+        let expect: u64 = entries
+            .iter()
+            .filter(|e| !e.is_dir && e.symlink.is_none())
+            .filter(|e| selected(&e.path, ctx.selection.as_slice()))
+            .map(|e| e.size)
+            .sum();
+        let skipped = ctx.report.skipped;
+        if expect > 0 && written == 0 && skipped == 0 {
+            // 最常见原因就是加密档案没给口令：直接走"需要密码"分支，好让上层弹口令框
+            let has_pw = plan.password.map(|p| !p.is_empty()).unwrap_or(false);
+            if !has_pw {
+                return Err("需要密码（口令错误或未提供）".to_string());
+            }
+            return Err(format!(
+                "解压异常：应当写入 {expect} 字节，实际写入 0 字节"
+            ));
+        }
     }
     if rc != 0 {
         let msg = unsafe { CStr::from_ptr(err.as_ptr() as *const c_char) }

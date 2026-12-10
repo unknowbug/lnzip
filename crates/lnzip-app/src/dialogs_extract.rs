@@ -24,6 +24,8 @@ pub struct ExtractDialog {
     pub show_files: bool,
     pub open_after: bool,
     pub flat: bool,
+    /// 还原档案内的时间戳与权限（默认勾选，与 WinRAR 一致）
+    pub restore_meta: bool,
     pub entries: Vec<String>,
     pub tree: Vec<(String, PathBuf)>,
     pub tree_sel: Option<usize>,
@@ -69,6 +71,7 @@ impl ExtractDialog {
             show_files: false,
             open_after: true,
             flat: false,
+            restore_meta: true,
             entries: Vec::new(),
             tree,
             tree_sel: None,
@@ -130,6 +133,7 @@ impl ExtractDialog {
             show_files: false,
             open_after: app.settings.extract_open_after,
             flat: app.settings.extract_flat,
+            restore_meta: app.settings.extract_restore_meta,
             entries,
             tree,
             tree_sel: None,
@@ -256,7 +260,7 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut ExtractDialog, rect: Rec
         }
 
         // ---- 其他 ----
-        let gb3 = Rect::from_min_size(pos2(body.left(), gb2.bottom() + 8.0), vec2(body.width(), 58.0));
+        let gb3 = Rect::from_min_size(pos2(body.left(), gb2.bottom() + 8.0), vec2(body.width(), 76.0));
         w::groupbox(ui, gb3, "其他");
         let ck1 = Rect::from_min_size(pos2(gb3.left() + 12.0, gb3.top() + 14.0), vec2(gb3.width() - 24.0, 16.0));
         if w::checkbox(ui, ck1, "解压后打开目标文件夹", d.open_after, true).clicked() {
@@ -265,6 +269,10 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut ExtractDialog, rect: Rec
         let ck2 = Rect::from_min_size(pos2(gb3.left() + 12.0, ck1.bottom() + 4.0), vec2(gb3.width() - 24.0, 16.0));
         if w::checkbox(ui, ck2, "不保留文件夹结构（全部解压到同一层）", d.flat, true).clicked() {
             d.flat = !d.flat;
+        }
+        let ck3 = Rect::from_min_size(pos2(gb3.left() + 12.0, ck2.bottom() + 4.0), vec2(gb3.width() - 24.0, 16.0));
+        if w::checkbox(ui, ck3, "还原文件时间戳与权限", d.restore_meta, true).clicked() {
+            d.restore_meta = !d.restore_meta;
         }
 
         if let Some(err) = &d.error {
@@ -298,6 +306,7 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut ExtractDialog, rect: Rec
             return false;
         }
         let opts = ExtractOptions {
+            restore_meta: d.restore_meta,
             password: app.pw.session.clone(),
             flat: d.flat,
             overwrite: OVERWRITES[d.overwrite_idx].1,
@@ -308,6 +317,7 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut ExtractDialog, rect: Rec
         app.settings.extract_overwrite = d.overwrite_idx;
         app.settings.extract_open_after = d.open_after;
         app.settings.extract_flat = d.flat;
+        app.settings.extract_restore_meta = d.restore_meta;
         let cfg = crate::sys::config_path();
         app.settings.save(&cfg);
 

@@ -113,12 +113,16 @@ class ExtractCb Z7_final : public IArchiveExtractCallback,
   // Rust 侧回调：给出条目 index → 目标路径（UTF-8），空串表示跳过
   char *(*pick_path)(void *user, unsigned index) = nullptr;
   unsigned (*on_data)(void *user, unsigned index, const void *data, unsigned len) = nullptr;
+  void (*on_done)(void *user, unsigned index) = nullptr;
   void *user = nullptr;
   unsigned current = 0;
 
   bool has_pw = false;
   UString pw;
   bool canceled = false;
+  unsigned num_errors = 0;     // SetOperationResult != kOK 的条目数
+  int first_error = 0;         // 第一个错误的 NOperationResult
+  unsigned long long written = 0;
 };
 
 Z7_COM7F_IMF(ExtractCb::SetTotal(UInt64)) { return S_OK; }
@@ -136,6 +140,7 @@ Z7_COM7F_IMF(RustOutStream::Write(const void *data, UInt32 size, UInt32 *process
   if (processed) *processed = 0;
   if (!cb || !cb->on_data) return S_FALSE;
   const unsigned ok = cb->on_data(cb->user, index, data, size);
+  if (ok) cb->written += size;
   if (!ok) return E_ABORT;
   if (processed) *processed = size;
   return S_OK;
@@ -160,7 +165,17 @@ Z7_COM7F_IMF(ExtractCb::GetStream(UInt32 index, ISequentialOutStream **outStream
 }
 
 Z7_COM7F_IMF(ExtractCb::PrepareOperation(Int32)) { return S_OK; }
-Z7_COM7F_IMF(ExtractCb::SetOperationResult(Int32)) { return S_OK; }
+Z7_COM7F_IMF(ExtractCb::SetOperationResult(Int32 op_res)) {
+  // 逐条目结果：非 kOK 说明这条失败（CRC/数据错误/方法不支持…），必须上报；
+  // kOK 则通知上层"这条写完了"（零字节文件也要在这里落地）。
+  if (op_res != NArchive::NExtract::NOperationResult::kOK) {
+    if (num_errors == 0) first_error = (int)op_res;
+    num_errors++;
+  } else if (on_done) {
+    on_done(user, current);
+  }
+  return S_OK;
+}
 Z7_COM7F_IMF(ExtractCb::CryptoGetTextPassword(BSTR *out_pw)) {
   if (!out_pw) return E_INVALIDARG;
   if (!has_pw) return E_ABORT;
@@ -176,6 +191,7 @@ struct Item {
   UInt32 crc = 0;
   UInt64 pack_size = 0;
   UInt32 attrib = 0;
+  UInt32 posix_attrib = 0;
 };
 
 struct Handle {
@@ -292,6 +308,9 @@ void *lz_open(const char *path, const char *password, char *err, int err_cap) {
       it.pack_size = p.uhVal.QuadPart;
     p.Clear();
     if (h->archive->GetProperty(i, kpidAttrib, &p) == S_OK && p.vt == VT_UI4) it.attrib = p.ulVal;
+    p.Clear();
+    if (h->archive->GetProperty(i, kpidPosixAttrib, &p) == S_OK && p.vt == VT_UI4)
+      it.posix_attrib = p.ulVal;
     if (d2) { fprintf(stderr, "  clear..."); fflush(stderr); }
     p.Clear();
     if (d2) { fprintf(stderr, "ok\n"); fflush(stderr); }
@@ -334,6 +353,11 @@ unsigned long long lz_item_packsize(void *h, unsigned i) {
   return (hd && i < hd->items.size()) ? hd->items[i].pack_size : 0;
 }
 
+unsigned lz_item_posix_attrib(void *h, unsigned i) {
+  auto *hd = (Handle *)h;
+  return (hd && i < hd->items.size()) ? hd->items[i].posix_attrib : 0;
+}
+
 unsigned lz_item_attrib(void *h, unsigned i) {
   auto *hd = (Handle *)h;
   return (hd && i < hd->items.size()) ? hd->items[i].attrib : 0;
@@ -362,10 +386,14 @@ unsigned long long lz_item_size(void *h, unsigned i) {
 int lz_extract(void *h,
                char *(*pick_path)(void *, unsigned),
                unsigned (*on_data)(void *, unsigned, const void *, unsigned),
+               void (*on_done)(void *, unsigned),
                void *user,
                const char *password,
                char *err,
-               int err_cap) {
+               int err_cap,
+               unsigned *out_errors,
+               int *out_first_error,
+               unsigned long long *out_written) {
   auto *hd = (Handle *)h;
   if (!hd || !hd->archive) return -1;
   ExtractCb *spec = new ExtractCb();
@@ -373,6 +401,7 @@ int lz_extract(void *h,
   spec->archive = hd->archive;
   spec->pick_path = pick_path;
   spec->on_data = on_data;
+  spec->on_done = on_done;
   spec->user = user;
   if (password && *password) {
     spec->has_pw = true;
@@ -384,6 +413,9 @@ int lz_extract(void *h,
   for (UInt32 i = 0; i < n; i++) indices[i] = i;
   HRESULT hr = hd->archive->Extract(indices.data(), n, 0, cb);
   spec->out.Release();
+  if (out_errors) *out_errors = spec->num_errors;
+  if (out_first_error) *out_first_error = spec->first_error;
+  if (out_written) *out_written = spec->written;
   if (hr != S_OK) {
     if (err && err_cap > 0) snprintf(err, (size_t)err_cap, "解压失败 hr=0x%08x", (unsigned)hr);
     return 1;

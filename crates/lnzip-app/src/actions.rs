@@ -574,6 +574,7 @@ impl App {
         let archive2 = archive.clone();
         let names2 = names.clone();
         let pw2 = opts.password.clone();
+        let restore_meta2 = opts.restore_meta;
         self.spawn_task(
             TaskKind::Extract,
             target_label,
@@ -591,6 +592,7 @@ impl App {
                     dest: &dest2,
                     password: pw2.as_deref(),
                     existing: policy,
+                    restore_meta: restore_meta2,
                 };
                 let r = lnzip_core::sdk::extract(&plan, move |n| {
                     if cancel.load(Ordering::SeqCst) {

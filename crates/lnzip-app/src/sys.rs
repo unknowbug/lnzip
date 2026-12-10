@@ -409,6 +409,7 @@ impl Settings {
                 "extract_flat" => s.extract_flat = v != "0",
                 "extract_overwrite" => s.extract_overwrite = v.parse().unwrap_or(0),
                 "pos_set" => s.pos_set = v != "0",
+                "extract_restore_meta" => s.extract_restore_meta = v != "0",
                 "extract_hist" => {
                     if !v.is_empty() && !s.extract_history.iter().any(|x| x == v) {
                         s.extract_history.push(v.to_string());
@@ -505,6 +506,10 @@ impl Settings {
         out.push_str(&format!("extract_overwrite={}\n", self.extract_overwrite));
         out.push_str(&format!("pos={:.0},{:.0}\n", self.pos[0], self.pos[1]));
         out.push_str(&format!("pos_set={}\n", self.pos_set as u8));
+        out.push_str(&format!(
+            "extract_restore_meta={}\n",
+            self.extract_restore_meta as u8
+        ));
         for h in self.extract_history.iter().take(20) {
             out.push_str(&format!("extract_hist={h}\n"));
         }

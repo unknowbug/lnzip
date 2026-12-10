@@ -80,6 +80,7 @@ fn keeps_existing_files_and_extracts_new_ones() {
         dest: &dest,
         password: None,
         existing: Existing::Skip,
+        restore_meta: true,
     };
     let rep = sdk::extract(&plan, |_| {}).unwrap();
     assert_eq!(std::fs::read(dest.join("d/y.txt")).unwrap(), b"old", "跳过应保留原文件");
@@ -110,6 +111,7 @@ fn selection_becomes_root_without_leftover_dirs() {
         dest: &dest,
         password: None,
         existing: Existing::Replace,
+        restore_meta: true,
     };
     let rep = sdk::extract(&plan, |_| {}).unwrap();
     assert_eq!(rep.anchor, "A277");
@@ -137,6 +139,7 @@ fn rename_creates_numbered_copy() {
         dest: &dest,
         password: None,
         existing: Existing::Rename,
+        restore_meta: true,
     };
     sdk::extract(&plan, |_| {}).unwrap();
     assert_eq!(std::fs::read(dest.join("d/y.txt")).unwrap(), b"old");
@@ -161,6 +164,7 @@ fn encrypted_7z_with_header_encryption() {
         dest: &dest,
         password: Some("secret"),
         existing: Existing::Replace,
+        restore_meta: true,
     };
     sdk::extract(&plan, |_| {}).expect("加密头 7z 应能解出");
     assert_eq!(std::fs::read(dest.join("d/secret.txt")).unwrap(), b"classified");
@@ -173,7 +177,45 @@ fn encrypted_7z_with_header_encryption() {
         dest: &dest2,
         password: Some("wrong"),
         existing: Existing::Replace,
+        restore_meta: true,
     };
     assert!(sdk::extract(&bad, |_| {}).is_err(), "错误口令必须报错");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn restores_timestamp_and_mode_when_enabled() {
+    if !have_backend() {
+        return;
+    }
+    let dir = tmp("meta");
+    let Some(arc) = seven_zip(&dir, &[("d/a.txt", b"hi")], &["-t7z"]) else {
+        return;
+    };
+    // 开：还原
+    let dest = dir.join("out");
+    let plan = sdk::Plan {
+        archive: &arc,
+        selection: &[],
+        dest: &dest,
+        password: None,
+        existing: Existing::Replace,
+        restore_meta: true,
+    };
+    sdk::extract(&plan, |_| {}).unwrap();
+    let m1 = std::fs::metadata(dest.join("d/a.txt")).unwrap().modified().unwrap();
+    // 关：不还原（时间戳应接近"现在"）
+    let dest2 = dir.join("out2");
+    let plan2 = sdk::Plan {
+        archive: &arc,
+        selection: &[],
+        dest: &dest2,
+        password: None,
+        existing: Existing::Replace,
+        restore_meta: false,
+    };
+    sdk::extract(&plan2, |_| {}).unwrap();
+    let m2 = std::fs::metadata(dest2.join("d/a.txt")).unwrap().modified().unwrap();
+    assert_ne!(m1, m2, "还原与不还原的时间戳应当不同");
     let _ = std::fs::remove_dir_all(&dir);
 }

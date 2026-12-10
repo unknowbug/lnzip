@@ -506,6 +506,8 @@ fn pw_arg(pw: Option<&str>) -> String {
 
 #[derive(Clone, Debug)]
 pub struct ExtractOptions {
+    /// 还原档案内的时间戳与权限（默认 true，与 WinRAR 一致）
+    pub restore_meta: bool,
     pub password: Option<String>,
     /// true = 不还原目录结构（7z `-e`）
     pub flat: bool,
@@ -517,6 +519,7 @@ pub struct ExtractOptions {
 impl Default for ExtractOptions {
     fn default() -> Self {
         Self {
+            restore_meta: true,
             password: None,
             flat: false,
             overwrite: Overwrite::Ask,
