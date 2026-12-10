@@ -17,6 +17,34 @@ pub const OVERWRITES: [(&str, Overwrite); 4] = [
     ("自动重命名文件", Overwrite::Rename),
 ];
 
+/// 历史路径归一化：去掉多余的结尾分隔符，便于"用过的路径"能被认出来。
+fn hist_norm(p: &str) -> &str {
+    let t = p.trim();
+    if t.len() > 1 {
+        t.trim_end_matches('/')
+    } else {
+        t
+    }
+}
+
+/// 上/下切换历史（滚轮与方向键共用）。
+///
+/// 规则（与 WinRAR 一致）：
+/// * 当前值在历史里 → 下一条更旧、上一条更新；
+/// * 当前值**不在**历史里 → 无论上下都先落到**第 0 条（最近用的那条）**，
+///   而不是像以前那样"往上滚直接跳到最旧那条"（用户实测：方向不符）。
+pub fn history_step(hist: &[String], cur: &str, step: i32) -> Option<String> {
+    if hist.is_empty() {
+        return None;
+    }
+    let cur = hist_norm(cur);
+    match hist.iter().position(|h| hist_norm(h) == cur) {
+        Some(i) if step > 0 => hist.get((i + 1).min(hist.len() - 1)).cloned(),
+        Some(i) => hist.get(i.saturating_sub(1)).cloned(),
+        None => hist.first().cloned(),
+    }
+}
+
 pub struct ExtractDialog {
     pub archive: PathBuf,
     pub dest: String,
@@ -208,14 +236,9 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut ExtractDialog, rect: Rec
                 }
             }
             if step != 0 {
-                let cur = hist.iter().position(|h| h == &d.dest);
-                let next = match (cur, step) {
-                    (None, s) if s > 0 => 0,
-                    (None, _) => hist.len() - 1,
-                    (Some(i), s) if s > 0 => (i + 1).min(hist.len() - 1),
-                    (Some(i), _) => i.saturating_sub(1),
-                };
-                d.dest = hist[next].clone();
+                if let Some(v) = history_step(&hist, &d.dest, step) {
+                    d.dest = v;
+                }
             }
         }
 
@@ -333,4 +356,41 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut ExtractDialog, rect: Rec
         return true;
     }
     close
+}
+
+#[cfg(test)]
+mod tests {
+    use super::history_step;
+
+    fn hist() -> Vec<String> {
+        vec![
+            "/a/new".to_string(),
+            "/b/mid".to_string(),
+            "/c/old".to_string(),
+        ]
+    }
+
+    #[test]
+    fn not_in_history_both_directions_start_at_newest() {
+        let h = hist();
+        assert_eq!(history_step(&h, "/zzz", 1).as_deref(), Some("/a/new"));
+        // 之前这里是 hist.last()（跳到最旧那条），方向不符
+        assert_eq!(history_step(&h, "/zzz", -1).as_deref(), Some("/a/new"));
+    }
+
+    #[test]
+    fn in_history_walks_both_ways() {
+        let h = hist();
+        assert_eq!(history_step(&h, "/a/new", 1).as_deref(), Some("/b/mid"));
+        assert_eq!(history_step(&h, "/b/mid", -1).as_deref(), Some("/a/new"));
+        // 到头停住
+        assert_eq!(history_step(&h, "/a/new", -1).as_deref(), Some("/a/new"));
+        assert_eq!(history_step(&h, "/c/old", 1).as_deref(), Some("/c/old"));
+    }
+
+    #[test]
+    fn trailing_slash_counts_as_same_path() {
+        let h = hist();
+        assert_eq!(history_step(&h, "/a/new/", 1).as_deref(), Some("/b/mid"));
+    }
 }
