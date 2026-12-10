@@ -675,6 +675,21 @@ impl App {
     // ---------------------------------------------------------------
 
     fn draw_dialogs(&mut self, ctx: &egui::Context) {
+        // 点击命中诊断（LNZIP_CLICK_DEBUG=1 时生效）：打印每次点击落在哪一层，
+        // 用来判断"对话框点不动"是被谁挡住了。
+        if std::env::var_os("LNZIP_CLICK_DEBUG").is_some() {
+            if let Some(p) = ctx.input(|i| i.pointer.interact_pos()) {
+                if ctx.input(|i| i.pointer.any_click()) {
+                    eprintln!(
+                        "[click] ({:.0},{:.0}) layer={:?} dialogs={}",
+                        p.x,
+                        p.y,
+                        ctx.layer_id_at(p),
+                        self.dialogs.len()
+                    );
+                }
+            }
+        }
         // 先清掉占位空对话框：绘制循环用 `mem::replace(..., Dialog::None)` 占位，
         // 一旦某帧中途出岔子（push 新对话框后又提前 return 等），栈里会残留
         // 一个 Dialog::None —— 它会一直占着 `has_modal()`（快捷键全禁用），
