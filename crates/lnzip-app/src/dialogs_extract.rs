@@ -143,7 +143,12 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut ExtractDialog, rect: Rec
         // ---- 目标路径 ----
         let gb1 = Rect::from_min_size(pos2(body.left(), body.top()), vec2(body.width(), 150.0));
         w::groupbox(ui, gb1, "目标路径");
-        let e0 = Rect::from_min_size(pos2(gb1.left() + 10.0, gb1.top() + 14.0), vec2(gb1.width() - 100.0, 20.0));
+        // 行内三段：输入框 + 历史箭头 + 浏览…，整体右边界与下方「覆盖方式」下拉对齐
+        let e0 = Rect::from_min_size(
+            pos2(gb1.left() + 10.0, gb1.top() + 14.0),
+            // 左右各留 10 的组内边距，再让出箭头 20 + 间隙 4 + 浏览 58
+            vec2(gb1.width() - 20.0 - 20.0 - 4.0 - 58.0, 20.0),
+        );
         w::edit(ui, e0, "extract-dest", &mut d.dest, Default::default());
         // 历史下拉：复用已验证可用的 combo_box（自绘箭头，不依赖字体字形）
         let arrow = Rect::from_min_size(pos2(e0.right(), e0.top()), vec2(20.0, 20.0));
@@ -154,7 +159,7 @@ pub fn draw(app: &mut App, ctx: &egui::Context, d: &mut ExtractDialog, rect: Rec
                 d.dest = hist[i].clone();
             }
         }
-        let b0 = Rect::from_min_size(pos2(e0.right() + 24.0, e0.top()), vec2(58.0, 20.0));
+        let b0 = Rect::from_min_size(pos2(arrow.right() + 4.0, e0.top()), vec2(58.0, 20.0));
         if w::button(ui, b0, "浏览…", true, false).clicked() {
             let start = PathBuf::from(&d.dest);
             let start = if start.is_dir() { start } else { sys::home() };

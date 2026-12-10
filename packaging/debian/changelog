@@ -1,3 +1,11 @@
+lnzip (1.4.7-1) UNRELEASED; urgency=medium
+
+  * 解压框目标路径行对齐：输入框 + 历史箭头 + 浏览… 三段的右边界与下方
+    「覆盖方式」下拉严格对齐（组内左右各留 10px）。上一版箭头插进来后
+    整行比下方下拉宽 24px，看着是歪的。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Tue, 09 Dec 2026 19:00:00 +0800
+
 lnzip (1.4.6-1) UNRELEASED; urgency=medium
 
   * 修「输入密码点确定后卡死」：选中条目解压的"提根"原来是**在 UI 线程同步解压**，
