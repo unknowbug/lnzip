@@ -1129,7 +1129,7 @@ checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 
 [[package]]
 name = "lnzip-app"
-version = "1.4.15"
+version = "1.4.16"
 dependencies = [
  "eframe",
  "egui",
@@ -1140,11 +1140,11 @@ dependencies = [
 
 [[package]]
 name = "lnzip-core"
-version = "1.4.15"
+version = "1.4.16"
 
 [[package]]
 name = "lnzip-ui"
-version = "1.4.15"
+version = "1.4.16"
 dependencies = [
  "egui",
  "lnzip-core",

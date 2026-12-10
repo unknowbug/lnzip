@@ -343,21 +343,37 @@ impl App {
             ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(("clsedit", "pathbar"))));
         }
 
-        // 下拉箭头：打开最近路径
-        if w::button(ui, arrow, "", true, false).clicked() {
-            self.path_popup_open = !self.path_popup_open;
-        }
+        // 下拉箭头：和输入框连成一体（白底 + 左侧细分隔线 + 深色三角），
+        // 不用灰色按钮面——用户口径：地址栏整体不该是灰的。
+        let aid = ui.make_persistent_id("pathbararrow");
+        let aresp = ui.interact(arrow, aid, Sense::click());
         {
+            let p = ui.painter().with_clip_rect(arrow.expand(1.0));
+            let bg = if aresp.is_pointer_button_down_on() {
+                lnzip_ui::theme::HOT_BG
+            } else if aresp.hovered() {
+                lnzip_ui::theme::HOT_BG
+            } else {
+                lnzip_ui::theme::LIST_BG
+            };
+            p.rect_filled(arrow, egui::CornerRadius::ZERO, bg);
+            p.line_segment(
+                [arrow.left_top(), arrow.left_bottom()],
+                egui::Stroke::new(1.0, lnzip_ui::theme::SHADOW),
+            );
             let c = arrow.center();
-            ui.painter().add(egui::Shape::convex_polygon(
+            p.add(egui::Shape::convex_polygon(
                 vec![
                     pos2(c.x - 3.5, c.y - 1.5),
                     pos2(c.x + 3.5, c.y - 1.5),
                     pos2(c.x, c.y + 2.5),
                 ],
-                TEXT,
+                lnzip_ui::theme::TEXT,
                 egui::Stroke::NONE,
             ));
+        }
+        if aresp.clicked() {
+            self.path_popup_open = !self.path_popup_open;
         }
     }
 
@@ -598,7 +614,10 @@ impl App {
         let full = self.window_rect;
         let y = full.top() + TITLEBAR_H + MENUBAR_H
             + if self.settings.show_toolbar { TOOLBAR_H } else { 0.0 };
-        let pos = pos2(full.left() + 30.0, y + NAVBAR_H);
+        let _ = y;
+        // 与地址栏控件严格对齐：左边界 = 输入框左边，宽度 = 整行（含箭头）
+        let row = self.path_combo_rect;
+        let pos = pos2(row.left(), row.bottom() + 1.0);
         let items: Vec<PathBuf> = self
             .history
             .iter()
@@ -614,7 +633,8 @@ impl App {
             labels.push(MenuItem::disabled("（空）"));
         }
         let geom = w::menu_geom_ui(ctx, &labels);
-        let panel = Rect::from_min_size(pos, vec2((full.width() - 40.0).min(geom.width.max(260.0)), geom.height));
+        let width = if row.width() > 40.0 { row.width() } else { 260.0 };
+        let panel = Rect::from_min_size(pos, vec2(width, geom.height));
         let hot = ctx.input(|i| i.pointer.hover_pos()).and_then(|hp| {
             if !panel.contains(hp) {
                 return None;

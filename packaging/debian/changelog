@@ -1,3 +1,12 @@
+lnzip (1.4.16-1) unstable; urgency=medium
+
+  * 地址栏下拉对齐与配色：
+    · 下拉箭头改成与输入框一体的白底 + 左侧细分隔线 + 深色三角（不再是灰色按钮面）；
+    · 「最近路径」弹层左边界 = 输入框左边，宽度 = 整行（输入框 + 箭头），严格对齐；
+      悬停行满行高亮。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Wed, 10 Dec 2026 01:40:00 +0800
+
 lnzip (1.4.15-1) unstable; urgency=medium
 
   * 主界面地址栏重做：
