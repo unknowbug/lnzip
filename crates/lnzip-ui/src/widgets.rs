@@ -316,37 +316,7 @@ pub fn combo_box_at(
             .show(ui.ctx(), |ui2| {
                 ui2.set_clip_rect(panel.expand(6.0));
                 ui2.allocate_space(panel.size());
-                let p = ui2.painter().with_clip_rect(panel.expand(6.0));
-                p.rect_filled(panel.translate(vec2(2.0, 2.0)), egui::CornerRadius::ZERO, Color32::from_black_alpha(48));
-                p.rect_filled(panel, egui::CornerRadius::ZERO, LIST_BG);
-                p.rect_stroke(
-                    panel,
-                    egui::CornerRadius::ZERO,
-                    Stroke::new(1.0, SHADOW),
-                    StrokeKind::Inside,
-                );
-                for (i, it) in items.iter().enumerate() {
-                    let row = Rect::from_min_size(
-                        pos2(panel.left() + 1.0, panel.top() + 2.0 + i as f32 * item_h),
-                        vec2(panel.width() - 2.0, item_h),
-                    );
-                    let rid = ui2.make_persistent_id(("combo_item", id_salt, rect.left() as i32, i));
-                    let r = ui2.interact(row, rid, Sense::click());
-                    if hot == Some(i) {
-                        p.rect_filled(row, CR, HOT_BG);
-                    }
-                    let color = TEXT;
-                    p.text(
-                        pos2(row.left() + 4.0, row.center().y),
-                        Align2::LEFT_CENTER,
-                        it.clone(),
-                        font(),
-                        color,
-                    );
-                    if r.clicked() {
-                        picked = Some(i);
-                    }
-                }
+                picked = popup_list(ui2, panel, items, hot);
             });
         if picked.is_some() {
             ui.data_mut(|d| d.insert_temp(id, false));
@@ -1212,4 +1182,48 @@ pub fn caption_drag(
             }
         });
     toggled
+}
+
+/// 统一的"下拉列表"外观：白底 + 1px 边框 + 轻微投影 + 悬停整行高亮，
+/// 文字左边距 4（不留菜单那种勾号空档）。
+///
+/// 所有下拉（格式/级别/覆盖方式/口令/地址栏历史…）都必须走这里，
+/// 避免像以前那样各画一套、灰底白底混着来。
+pub fn popup_list(ui: &mut Ui, panel: Rect, items: &[String], hot: Option<usize>) -> Option<usize> {
+    let item_h = MENU_POPUP_ITEM_H;
+    let p = ui.painter().with_clip_rect(panel.expand(6.0));
+    p.rect_filled(panel.translate(vec2(2.0, 2.0)), egui::CornerRadius::ZERO, Color32::from_black_alpha(48));
+    p.rect_filled(panel, egui::CornerRadius::ZERO, LIST_BG);
+    p.rect_stroke(
+        panel,
+        egui::CornerRadius::ZERO,
+        Stroke::new(1.0, SHADOW),
+        StrokeKind::Inside,
+    );
+    let mut picked = None;
+    for (i, it) in items.iter().enumerate() {
+        let row = Rect::from_min_size(
+            pos2(panel.left() + 1.0, panel.top() + 2.0 + i as f32 * item_h),
+            vec2((panel.width() - 2.0).max(1.0), item_h),
+        );
+        if row.bottom() > panel.bottom() {
+            break;
+        }
+        let rid = ui.make_persistent_id(("popup-list-row", panel.left() as i32, i));
+        let resp = ui.interact(row, rid, Sense::click());
+        if hot == Some(i) || resp.hovered() {
+            p.rect_filled(row, egui::CornerRadius::ZERO, HOT_BG);
+        }
+        p.text(
+            pos2(row.left() + 4.0, row.center().y),
+            Align2::LEFT_CENTER,
+            ellipsize(ui, it, font(), row.width() - 8.0),
+            font(),
+            TEXT,
+        );
+        if resp.clicked() {
+            picked = Some(i);
+        }
+    }
+    picked
 }

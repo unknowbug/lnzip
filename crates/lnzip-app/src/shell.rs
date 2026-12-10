@@ -343,24 +343,17 @@ impl App {
             ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(("clsedit", "pathbar"))));
         }
 
-        // 下拉箭头：和输入框连成一体（白底 + 左侧细分隔线 + 深色三角），
-        // 不用灰色按钮面——用户口径：地址栏整体不该是灰的。
+        // 下拉箭头：与其它下拉框完全一致的灰色凸起按钮（按下陷下去），
+        // 别自作主张改成白底——用户口径：只有**列表**要白，按钮保持标准样式。
         let aid = ui.make_persistent_id("pathbararrow");
         let aresp = ui.interact(arrow, aid, Sense::click());
         {
             let p = ui.painter().with_clip_rect(arrow.expand(1.0));
-            let bg = if aresp.is_pointer_button_down_on() {
-                lnzip_ui::theme::HOT_BG
-            } else if aresp.hovered() {
-                lnzip_ui::theme::HOT_BG
+            if aresp.is_pointer_button_down_on() {
+                w::pressed(&p, arrow, lnzip_ui::theme::FACE_PRESSED);
             } else {
-                lnzip_ui::theme::LIST_BG
-            };
-            p.rect_filled(arrow, egui::CornerRadius::ZERO, bg);
-            p.line_segment(
-                [arrow.left_top(), arrow.left_bottom()],
-                egui::Stroke::new(1.0, lnzip_ui::theme::SHADOW),
-            );
+                w::raised(&p, arrow, lnzip_ui::theme::FACE);
+            }
             let c = arrow.center();
             p.add(egui::Shape::convex_polygon(
                 vec![
@@ -650,38 +643,8 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_clip_rect(panel.expand(4.0));
                 ui.allocate_space(panel.size());
-                let p = ui.painter().with_clip_rect(panel.expand(4.0));
-                // **白底**（和输入框一致），不是菜单那种灰底
-                p.rect_filled(panel, egui::CornerRadius::ZERO, lnzip_ui::theme::LIST_BG);
-                p.rect_stroke(
-                    panel,
-                    egui::CornerRadius::ZERO,
-                    Stroke::new(1.0, SHADOW),
-                    StrokeKind::Inside,
-                );
-                let mut yy = panel.top() + 2.0;
-                for (i, it) in labels.iter().enumerate() {
-                    let r = Rect::from_min_size(
-                        pos2(panel.left() + 1.0, yy),
-                        vec2(panel.width() - 2.0, MENU_POPUP_ITEM_H),
-                    );
-                    let rowid = ui.make_persistent_id(("pathhist", i));
-                    let rresp = ui.interact(r, rowid, Sense::click());
-                    if hot == Some(i) || rresp.hovered() {
-                        p.rect_filled(r, egui::CornerRadius::ZERO, lnzip_ui::theme::HOT_BG);
-                    }
-                    p.text(
-                        pos2(r.left() + 4.0, r.center().y),
-                        egui::Align2::LEFT_CENTER,
-                        w::ellipsize(ui, &it.label, font(), r.width() - 8.0),
-                        font(),
-                        lnzip_ui::theme::TEXT,
-                    );
-                    if rresp.clicked() {
-                        clicked = Some(i);
-                    }
-                    yy += MENU_POPUP_ITEM_H;
-                }
+                let names: Vec<String> = labels.iter().map(|l| l.label.clone()).collect();
+                clicked = w::popup_list(ui, panel, &names, hot);
             });
         if let Some(i) = clicked {
             if let Some(p) = items.get(i).cloned() {

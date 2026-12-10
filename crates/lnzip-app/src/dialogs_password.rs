@@ -260,16 +260,18 @@ pub fn draw_enter(app: &mut App, ctx: &egui::Context, d: &mut EnterPassword, rec
             .show(ctx, |ui| {
                 ui.set_clip_rect(panel.expand(6.0));
                 ui.allocate_space(panel.size());
-                let p = ui.painter().with_clip_rect(panel.expand(6.0));
-                p.rect_filled(panel.translate(vec2(2.0, 2.0)), egui::CornerRadius::ZERO, Color32::from_black_alpha(48));
-                p.rect_filled(panel, egui::CornerRadius::ZERO, FACE);
-                p.rect_stroke(
-                    panel,
-                    egui::CornerRadius::ZERO,
-                    egui::Stroke::new(1.0, SHADOW),
-                    egui::StrokeKind::Inside,
-                );
-                picked = w::menu_popup_compact(ui, panel, &labels, hot);
+                // 与其它下拉统一：白底 + 边框 + 悬停高亮
+                let names: Vec<String> = labels
+                    .iter()
+                    .map(|l| {
+                        if l.accel.is_empty() {
+                            l.label.clone()
+                        } else {
+                            format!("{}\t{}", l.label, l.accel)
+                        }
+                    })
+                    .collect();
+                picked = w::popup_list(ui, panel, &names, hot);
             });
         if let Some(i) = picked {
             match items.get(i).and_then(|(_, k)| k.as_ref()) {

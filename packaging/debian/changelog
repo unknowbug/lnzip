@@ -1,3 +1,13 @@
+lnzip (1.4.19-1) unstable; urgency=medium
+
+  * 下拉外观统一：新增 `lnzip_ui::widgets::popup_list`（白底 + 1px 边框 + 投影 +
+    悬停整行高亮 + 文字左边距 4），`combo_box_at`、地址栏「最近路径」、
+    口令输入框下拉全部改为调用它——此前口令下拉和地址栏历史各画一套
+    （灰底、带菜单勾号空档），与其它下拉不一致。
+  * 地址栏下拉箭头恢复标准灰色凸起按钮（按下变浅），不再自绘白底。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Wed, 10 Dec 2026 03:20:00 +0800
+
 lnzip (1.4.18-1) unstable; urgency=medium
 
   * 地址栏「最近路径」下拉改成**白底**（原来套用菜单的灰底 FACE，看着和输入框
