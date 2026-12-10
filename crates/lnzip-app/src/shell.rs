@@ -309,14 +309,55 @@ impl App {
             self.go_up();
         }
 
-        let combo = Rect::from_min_size(
+        // 地址栏：可编辑输入框 + 右侧下拉箭头（与 WinRAR 一致）
+        let row = Rect::from_min_size(
             pos2(up.right() + 4.0, rect.center().y - 10.0),
             vec2((rect.right() - up.right() - 8.0).max(60.0), 20.0),
         );
-        let label = self.location_label();
-        let cresp = w::combo(ui, combo, &label, true);
-        if cresp.clicked() {
+        let arrow = Rect::from_min_size(pos2(row.right() - 20.0, row.top()), vec2(20.0, 20.0));
+        let edit_rect = Rect::from_min_size(row.min, vec2((row.width() - 20.0).max(40.0), row.height()));
+        self.path_combo_rect = row;
+
+        // 未聚焦时把文本同步成当前位置（用户正在输入时不动它）
+        let focused = ui.memory(|m| m.has_focus(ui.make_persistent_id(("clsedit", "pathbar"))));
+        if !focused {
+            let label = self.location_label();
+            if self.path_input != label {
+                self.path_input = label;
+            }
+        }
+        let resp = w::edit(ui, edit_rect, "pathbar", &mut self.path_input, Default::default());
+        // 回车：目录就跳转，文件就打开
+        if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            let p = PathBuf::from(self.path_input.trim());
+            if p.is_dir() {
+                self.navigate_to(p);
+            } else if p.is_file() && lnzip_ui::icons::looks_like_archive(&p.display().to_string()) {
+                self.open_archive(p);
+            } else {
+                self.msg = "路径不存在".to_string();
+            }
+        }
+        if resp.clicked() && ui.input(|i| i.modifiers.ctrl) {
+            // Ctrl+点击：全选文本，方便直接改
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(("clsedit", "pathbar"))));
+        }
+
+        // 下拉箭头：打开最近路径
+        if w::button(ui, arrow, "", true, false).clicked() {
             self.path_popup_open = !self.path_popup_open;
+        }
+        {
+            let c = arrow.center();
+            ui.painter().add(egui::Shape::convex_polygon(
+                vec![
+                    pos2(c.x - 3.5, c.y - 1.5),
+                    pos2(c.x + 3.5, c.y - 1.5),
+                    pos2(c.x, c.y + 2.5),
+                ],
+                TEXT,
+                egui::Stroke::NONE,
+            ));
         }
     }
 
@@ -605,7 +646,9 @@ impl App {
             self.path_popup_open = false;
         }
         if let Some(c) = w::any_click(ctx) {
-            if !panel.expand(2.0).contains(c) {
+            // 打开它的那一下点击本身就在外面 —— 必须排除地址栏控件区域，
+            // 否则弹层刚打开就被自己关掉（用户看到的是"一闪"）。
+            if !panel.expand(2.0).contains(c) && !self.path_combo_rect.contains(c) {
                 self.path_popup_open = false;
             }
         }

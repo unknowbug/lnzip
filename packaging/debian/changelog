@@ -1,3 +1,14 @@
+lnzip (1.4.15-1) unstable; urgency=medium
+
+  * 主界面地址栏重做：
+    · 变成**可编辑输入框**（原来是只读下拉，根本打不进字），回车跳转目录 / 打开档案；
+    · 右侧小箭头单独打开"最近路径"下拉；
+    · 修下拉"一闪就没"：弹层的"点击外部关闭"把**打开它的那一下点击**也算成外部点击，
+      现在排除地址栏控件区域。
+  * 地址栏文本未聚焦时每帧同步为当前位置，聚焦时不覆盖用户输入。
+
+ -- unknowbug <unknowbug@users.noreply.github.com>  Wed, 10 Dec 2026 01:00:00 +0800
+
 lnzip (1.4.14-1) unstable; urgency=medium
 
   * 修「粘贴完全用不了」：`eframe` 用了 `default-features = false`，而

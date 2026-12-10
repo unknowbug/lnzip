@@ -549,6 +549,10 @@ pub struct App {
     pub maximized: bool,
     /// 启动时要设置一次窗口位置（首帧发送 OuterPosition 后清空）
     pub pending_pos: std::cell::Cell<Option<(f32, f32)>>,
+    /// 地址栏里正在编辑的文本（未聚焦时每帧同步为当前位置）
+    pub path_input: String,
+    /// 地址栏控件矩形（下拉弹层判断"点击是否落在控件上"用）
+    pub path_combo_rect: egui::Rect,
     /// 每个对话框实例的代次：用于让对话框内部的临时状态（例如下拉框展开标记）
     /// 不跨实例残留。否则「打开下拉 → 取消对话框 → 重新打开」时，下拉会带着
     /// 上次的展开状态一起回来，盖住对话框，表现为「点什么都点不了」。
@@ -615,6 +619,8 @@ impl App {
             extract_guard: None,
             unsupported_retries: 0,
             cancel_requested_at: None,
+            path_input: String::new(),
+            path_combo_rect: egui::Rect::NOTHING,
             dialog_gen: 0,
             caption_font,
         };
