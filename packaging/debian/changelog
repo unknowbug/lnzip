@@ -1,3 +1,14 @@
+lnzip (2.1.1-1) unstable; urgency=medium
+
+  * 修复：加密档案（含头部加密 7z / RAR -hp）打开时直接弹口令框，
+    不再误报"格式不支持或文件损坏"
+  * 修复：口令按 UTF-8 解码为 Unicode —— 中文/非 ASCII 口令此前必然"密码错误"
+  * 修复：视频/图片中内嵌的拼接 ZIP 重新进入自动修复流程（8.4 GB 实测可修）
+  * 修复：首次索要口令不再显示"指定的密码不正确"
+  * 文档：README 对齐现状（SDK 后端、原生窗口、无删除能力、旧版本全部下架）
+
+ -- lnzip <lnzip@local>  Thu, 11 Dec 2026 01:10:00 +0800
+
 lnzip (2.1.0-1) unstable; urgency=medium
 
   * **解压后端换成 7-Zip 26.06 官方 SDK**（进程内，不再是 7z 命令行 / libarchive）：
