@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.75%2B-orange.svg)](Cargo.toml)
-[![Tests](https://img.shields.io/badge/tests-82%20passing-brightgreen.svg)](crates)
+[![Tests](https://img.shields.io/badge/tests-96%20passing-brightgreen.svg)](crates)
 
 **WinRAR 界面 1:1 复刻的归档管理器**：Rust + 自绘 Win32 classic 控件，压缩内核完全委托系统 `7z`
 （`/usr/bin/7z`）子进程**做压缩**；**解压走 7-Zip 官方 SDK**（随包分发 `lib7z.so`，
@@ -11,13 +11,16 @@
 
 ## ⚠ 安全公告（务必先读）
 
-**v1.4.5 – v1.4.22 存在致命缺陷：普通解压会先递归删除你填写的解压目标目录，再往里解压。**
-这会不可逆地清空目标目录里已有的文件（实测发生过一次 1.1 TB 数据的损失）。
+**1.5.x 及更早版本的「文件操作逻辑」存在隐患。**
+早期实现用"临时目录暂存 + 搬移"来达成"选中项提根"，该路径曾导致目标目录被误删
+（v1.4.5–1.4.22 实测造成过一次 1.1 TB 数据损失）。
 
-* 这些版本**已全部从 Releases 下架**，请勿使用；Releases 里只保留安全版本（v1.5.0 起）；
-* **v1.5.0 起产品不再包含任何删除能力**：没有删除按钮/菜单/快捷键，
-  解压只写不删（冲突最多覆盖写入），并有静态闸门测试防止该能力回流；
-* 如果你曾在 1.4.5 – 1.4.22 上解压过并把某个目录填成目标，**请先检查该目录内容**。
+* **所有 2.1.0 之前的 Release 已全部下架**，源码与 tag 保留在仓库里仅供对照；
+* **2.1.0 起，解压路径上不存在任何删除、搬移、暂存目录**：落盘路径由 7-Zip SDK 的
+  `GetStream` 回调直接决定，唯一的文件系统出口集中在 `safe_fs`；
+* 产品**不提供任何删除能力**（没有删除按钮/菜单/快捷键），由静态闸门
+  `tests/{safety,architecture}.rs` 防回流；
+* 如果你曾在 1.4.5 – 1.4.22 上把某个目录当作解压目标，**请先检查该目录内容**。
 
 ![主窗口](docs/screenshots/main.png)
 
@@ -33,41 +36,46 @@
 
 ```
 crates/
-  lnzip-core/   7z 子进程封装：argv 组装 / -slt 解析 / 进度流解析 / 退出码映射（零依赖）
+  lnzip-core/   sdk.rs     解压后端：dlopen lib7z.so，IArchive + GetStream 逐条目落盘
+                seven.rs   压缩后端：组装 7z 命令行（压缩仍用系统 7z）
+                zipfix.rs  拼接/伪装 ZIP 识别与修复；selection/model/safe_fs 等零依赖工具
   lnzip-ui/     Win32 classic 主题 + 自绘控件 + 列表视图 + 矢量图标（egui 0.38）
-  lnzip-app/    主程序：六横带主窗口、菜单、密码管理器、7 个对话框、动作层
+  lnzip-app/    主程序：六横带主窗口、菜单、密码管理器、对话框（每个 = 一个独立窗口）、动作层
 ```
 
 ## 安装
 
 ### deb 包（Deepin / Debian / Ubuntu 系）
 
-从 [Releases](https://github.com/unknowbug/lnzip/releases/latest) 下载 `lnzip_1.0.1-1_amd64.deb`：
+从 [Releases](https://github.com/unknowbug/lnzip/releases/latest) 下载 `lnzip_2.1.0-1_amd64.deb`：
 
 ```bash
-sudo dpkg -i lnzip_1.0.1-1_amd64.deb     # 缺依赖时：sudo apt -f install
+sudo dpkg -i lnzip_2.1.0-1_amd64.deb     # 缺依赖时：sudo apt -f install
 ```
 
 也可本地打包：`bash scripts/build-deb.sh` → `dist/`。
 
-包内容：`/usr/bin/lnzip`、两个 desktop 条目（主程序 + 文件管理器右键「Lnzip 解压」）、
-hicolor 图标（16→256 + svg）、`man lnzip`、`/usr/share/doc/lnzip/`。
+包内容：`/usr/bin/lnzip`、`/usr/lib/lnzip/lib7z.so`（解压后端）、两个 desktop 条目
+（主程序 + 文件管理器右键「Lnzip 解压」）、hicolor 图标（16→256 + svg）、`man lnzip`、
+`/usr/share/doc/lnzip/`。
 
 ### 源码构建
 
 ```bash
 cargo build --release          # 产物 target/release/lnzip
-cargo test                     # 68 条单测
+cargo test                     # 96 条单测
 ./target/release/lnzip [路径或档案]
 bash scripts/build-deb.sh      # 打 deb → dist/
 ```
 
-依赖：Rust ≥ 1.75、`7z`（p7zip 或 7-Zip ≥ 21）、X11/Wayland + OpenGL、fontconfig、可选 `zenity`（文件选择框）。
+依赖：Rust ≥ 1.75、X11/Wayland + OpenGL、fontconfig、可选 `zenity`（文件选择框）。
+解压不需要系统 7z（后端是随包分发的 `lib7z.so`）；**压缩**仍调用系统 `7z`（p7zip 或 7-Zip ≥ 21）。
 
 调试开关：
 ```bash
-LNZIP_DEBUG=1 ./target/release/lnzip       # 打印每次 7z 调用的 argv 与工作目录（动作审计）
-LNZIP_DEBUG_KEYS=1 ./target/release/lnzip  # 打印按键事件
+LNZIP_DEBUG=1 ./target/release/lnzip        # 打印 7z 调用 argv / SDK 打开细节 / 对话框拖动偏移
+LNZIP_DEBUG_KEYS=1 ./target/release/lnzip   # 打印按键事件
+LNZIP_CLICK_DEBUG=1 ./target/release/lnzip  # 打印点击命中的图层（排查"对话框点不动"）
 ```
 
 配置文件：`~/.config/lnzip/lnzip.ini`（`[Settings]` 界面设置 + `[Passwords]` 密码管理器条目）。
@@ -80,7 +88,7 @@ LNZIP_DEBUG_KEYS=1 ./target/release/lnzip  # 打印按键事件
 
 | 元素 | 值 | 说明 |
 |---|---|---|
-| 标题栏 | 30 | 自绘（无系统装饰），右上按钮 46×30 |
+| 标题栏 | — | **系统提供**（原生装饰，拖动/最大化交给窗口管理器） |
 | 菜单栏 | 21 | 项内边距 8px，字 12px |
 | 工具栏 | 57 | 图标 24×24 + 文字在下，按钮高 50，按标签自适应宽度 |
 | 导航栏 | 26 | 向上按钮 24×22 + 路径下拉框 20 |
@@ -88,7 +96,7 @@ LNZIP_DEBUG_KEYS=1 ./target/release/lnzip  # 打印按键事件
 | 列表行 | 17 | 图标 16×16，名称缩进 21 |
 | 状态栏 | 22 | 三段：对象/字节 · 压缩率或可用空间 · 消息 |
 | 对话框按钮 | 75×23 | 默认按钮加黑框 |
-| 对话框标题条 | 26 | 模态框自行绘制 |
+| 对话框标题条 | — | **系统提供**；每个对话框本身是一个独立 OS 窗口 |
 
 列默认宽度：名称 230 · 大小 78 · 压缩后 78 · 类型 92 · 修改时间 120 · CRC32 78 · 属性 62。
 
@@ -111,34 +119,31 @@ LNZIP_DEBUG_KEYS=1 ./target/release/lnzip  # 打印按键事件
 ### T3 文案（节选）
 
 菜单：文件(F) / 编辑(E) / 查看(V) / 工具(S) / 收藏夹(O) / 选项(N) / 帮助(H)
-工具栏：添加 · 解压到 · 测试 · 查看 · 删除 · 查找 · 向导 · 信息 · 修复 · 估计 · 扫描病毒 · 注释 · 保护 · SFX
+工具栏：添加 · 解压到 · 测试 · 查看 · 查找 · 信息 · 估计 · SFX
 状态栏：`N 个对象, X 字节` / `已选 k / N 个对象, X 字节` / `压缩率 N%` / `可用 X` / `就绪`
 
 ## 功能矩阵
 
-| 功能 | 实现 | 走哪个 7z 命令 |
+| 功能 | 实现 | 走哪条路径 |
 |---|---|---|
-| 打开 / 列举 | ✅ 支持多密码自动试用 | `7z l -slt -p... -- <档案>` |
-| 归档内多层浏览 | ✅ 目录合成、面包屑路径 | — |
-| 解压（全部 / 选中 / 去目录结构） | ✅ 去目录结构走 `e` 命令 | `7z x -o<目录> -y -aoa -- <档案> <条目...>` / `7z e ...` |
-| 压缩（新建 / 追加 / 2 种更新方式） | ✅ 7z；zip/tar 支持基础压缩（7z 专有开关自动不施加） | `7z a -t7z -mx5 -ms=on ... -- <档案> <源...>` |
-| 加密（口令 + `-mhe=on` 文件名加密） | ✅ | `-p<口令> -mhe=on` |
+| 打开 / 列举 | ✅ 支持多口令自动试用；头部加密档案打开即弹口令框 | `lnzip_core::sdk`（`IArchive`，进程内） |
+| 归档内多层浏览 | ✅ 目录合成、面包屑路径、首行 `..` 返回上级 | — |
+| 解压（全部 / 选中 / 去目录结构） | ✅ 选中项提根；路径由 `GetStream` 改写，无暂存无搬移 | `sdk::extract` |
+| 加密档案 | ✅ 7z-AES / 头部加密（`-mhe`）/ ZIP-AES / ZipCrypto；口令按 **UTF-8** 解码（中文口令可用） | `sdk` + `kpidEncrypted` |
+| 压缩（新建 / 追加 / 2 种更新方式） | ✅ 7z；zip/tar 支持基础压缩 | `7z a ...`（系统 7z） |
 | 分卷 / SFX / 固实 / 字典大小 | ✅（固实与字典仅 7z） | `-v<size>` / `-sfx<7zCon.sfx>` / `-ms` / `-m0=LZMA2:d=` |
 | 压缩后删除源文件 / 压缩后测试 / 排除掩码 / 保存完整路径 | ✅ | 后置动作 + `-x!<mask>` / `-spf` |
-| 测试（工具栏/菜单/右键，选中的压缩文件也可直接测） | ✅ | `7z t -p -- <档案>` |
-| 删除条目 | ✅ | `7z d [口令] -- <档案> <条目...>` |
+| 测试（工具栏/菜单/右键） | ✅ | `sdk`（无口令）/ unrar（RAR 专用） |
 | 密码管理器 | ✅ 描述 / 密码 / 用于；增删改、上下移、显示密码 | — |
-| 右键菜单 | ✅ 解压到… / 解压到当前文件夹 / 测试 / 查看 / 添加到压缩 / 删除 / 复制路径 / 信息 / 打开所在文件夹 | — |
-| 口令框下拉 | ✅ 下拉**只列口令本身**（默认掩码，勾「显示密码」即明文），选中即填入；「将密码保存到密码管理器」默认勾选，解锁成功自动记录 | — |
-| 查找（过滤） | ✅ | — |
-| **ZIP 拼接自动修复**（视频/图片里塞的 ZIP、ZIP 后接垃圾） | ✅ 自动识别 + 生成修复副本后继续 | 自解析 EOCD/中央目录，见 `knowledge/discovered/zip-splice.md` |
-| **伪装包按内容识别**（.jpg/.png/.mp4 其实是 ZIP） | ✅ 双击/命令行都能直接打开 | `sys::is_archive_file()`：魔数 + `zipfix::analyze` |
-| **不支持的压缩方法诊断与救援** | ✅ 报出条目与方法号；未知方法按载荷魔数猜 zstd/xz/bzip2/gzip 并用系统工具解出 | `lnzip-core::zipmethod` |
-| **RAR 走 unrar** | ✅ 有 unrar 时 RAR 的列举/解压/测试全部交给它（7-Zip 不支持 RAR5 的 v6 方法） | `lnzip-core::rarfallback`；deb 中 unrar 为 Recommends |
-| 估计（对选中项按 4 档压缩方式各压一次到临时文件，报大小/压缩率/用时） | ✅ | 内部循环 `7z a -mx{0,1,5,9}`，结果表 + 「压缩…」直达添加对话框 |
+| 右键菜单 | ✅ 解压到… / 解压到当前文件夹 / 测试 / 查看 / 添加到压缩 / 复制路径 / 信息 / 打开所在文件夹 | — |
+| 查看（双击档案内文件） | ✅ 解到 `<tmp>/lnzip-<CRC32>-<毫秒>/` 后用系统默认程序打开，由系统 tmp 清理 | `safe_fs::view_dir_for` |
+| 估计 | ✅ 按 4 档压缩方式各压一次到临时文件，报大小/压缩率/用时 | `7z a -mx{0,1,5,9}` |
+| **ZIP 拼接自动修复**（视频/图片里塞的 ZIP、ZIP 后接垃圾） | ✅ 自动识别 + 生成修复副本后继续（8.4 GB 视频内嵌 ZIP 实测可修） | `lnzip-core::zipfix` |
+| **伪装包按内容识别**（.jpg/.png/.mp4 其实是 ZIP） | ✅ 双击/命令行都能直接打开 | `sys::is_archive_file()` + `zipfix::analyze` |
+| **不支持的压缩方法诊断** | ✅ 报出条目与方法号 | `lnzip-core::zipmethod` |
 | 三种视图（详细信息 / 列表 / 大图标） | ✅ | — |
-| 列排序 / 拖宽 / 多选 / 键盘导航 | ✅ | — |
-| 修复 / 扫描病毒 / 保护 / 向导 / 生成报告 / 基准测试 | **已移除**（不显示；7z 或 Linux 无对应能力） | — |
+| 列排序 / 拖宽（分隔线 ±3px）/ 双击自适列宽 / 多选 / 键盘导航 | ✅ | — |
+| 删除条目 / 修复 / 扫描病毒 / 保护 / 向导 / 基准测试 | **已移除**（产品不含删除能力；其余 Linux 无对应能力） | — |
 
 ## 密码管理（WinRAR 对口实现）
 
@@ -158,7 +163,8 @@ LNZIP_DEBUG_KEYS=1 ./target/release/lnzip  # 打印按键事件
 
 ## ZIP 拼接修复（伪装包）
 
-把 ZIP 接在视频/图片后面是常见的分发手法，7z 会直接报 `Is not archive`。Lnzip 会自动识别：
+把 ZIP 接在视频/图片后面是常见的分发手法。7-Zip 通常直接报 "Is not archive"，
+Lnzip 会自己解析 EOCD/中央目录来识别并修复（SDK 打不开时自动进入修复流程）：
 
 ```
 $ lnzip --zip-info 01.zip
@@ -176,7 +182,7 @@ $ lnzip --zip-repair 01.zip            # 生成 01.fixed.zip
 ./scripts/install-desktop.sh      # 注册 lnzip --extract %f 到 ~/.local/share/applications
 ```
 之后在文件管理器里对 `.7z/.zip/.rar/.tar.*` 选「打开方式 → Lnzip 解压」，
-**只弹一个 468×430 的小面板**（不拉起主界面）：
+**只弹一个小面板**（不拉起主界面，尺寸随对话框自适应，带系统标题栏）：
 
 ```bash
 lnzip --extract 档案.zip        # 小面板：解压路径和选项（加密则叠一个口令框）
@@ -194,26 +200,28 @@ lnzip --extract-here 档案.zip   # 连面板都不弹：直接解到档案所�
 | Ctrl+P | 设置密码 | Alt+X | 解压到 |
 | Ctrl+I | 信息 | Alt+T | 测试 |
 | Ctrl+F | 查找 | Alt+V | 查看 |
-| Ctrl+A | 全选 | Alt+W | 向导 |
-| Ctrl+S | 设置 | Alt+F | 查找 |
-| Ctrl+2/3/4 | 详细信息 / 列表 / 大图标 | Delete | 删除 |
+| Ctrl+A | 全选 | Alt+F | 查找 |
+| Ctrl+S | 设置 | Delete | —（无删除能力） |
+| Ctrl+2/3/4 | 详细信息 / 列表 / 大图标 | F2 | 重命名（列表内） |
 | F5 | 刷新 | Enter | 打开 |
 | Backspace | 上一级 | Esc | 关闭菜单/弹出层 |
 
 ## 已知边界
 
-- RAR 的**解压**依赖系统 `unrar`（7-Zip 26.02 解不了 RAR5 的 `v6` 方法）；没装时程序会提示 `sudo apt install unrar`。
-- RAR 的**创建**不可用（Linux 无授权 RAR 编码器）；RAR 读取由 7z 解码，按 7z 支持度决定。
-- 「修复」「注释」「扫描病毒」「保护」「基准测试」按 WinRAR 的置灰规则禁用。
-- 压缩后的 RAR 特有功能（恢复记录、锁定）不在 7z 能力内，故置灰。
-- 分卷大小列表使用 MB 档位而非 WinRAR 的 3.5" 软盘档位（7z `-v` 语义一致）。
-- 「更新方式」只给两档（添加并替换 / 添加并更新）：WinRAR 的「刷新现有文件 / 同步档案内容」
-  在 7z 上无法忠实实现（`-u…` 挡不住新增文件入档，见 `knowledge/discovered/7z-cli.md`），
-  与其给出标签对、行为错的选项，不如只暴露真成立的两档。
-- zip 的「更新方式」四档未做端到端验证（7z 上已验证）；`-m0` 方法选择只对 7z 生效。
-- ZIP 修复需要一份等大副本（写到缓存目录），超大档案要留意磁盘空间；
-  加密 ZIP 的拼接目前只修复结构，解密仍走常规口令流程。
-- 文件系统删除不可撤销（未接回收站）；列表末行在极小窗口下会被状态栏裁切。
+解压后端是 7-Zip 26.06 SDK，格式覆盖与 7-Zip 本体一致（60 种 handler）。
+以下是**明确未做**的部分（详见 [docs/KNOWN-LIMITS.md](docs/KNOWN-LIMITS.md)）：
+
+- **符号链接条目**：能识别 `kpidSymLink`，能建就建链接，建不出来退回普通文件（7z 需 `-snl` 才存链接）。
+- **硬链接条目**：按普通文件解出（内容正确，但不共享 inode）。
+- **多卷 `.partN.rar`**：未实现 `IArchiveOpenVolumeCallback`（`.zip.001` 这类 Split 分卷可用）。
+- **unrar 第二解码器**：未接。RAR/RAR5（含加密）由 7-Zip 直接解码；只有 RAR 的「测试」仍优先用 unrar。
+- **取消解压**：只在条目边界生效，已写的半成品文件保留（与"不删除用户数据"一致）。
+- **RAR 创建**：Linux 无授权编码器，不可用。
+- **ZIP + 中文口令**：用 `7z` 命令行创建的加密 ZIP，其口令按字节存储（CLI 把 argv 当 Latin-1），
+  与 GUI 工具的 UTF-8 语义不一致；本程序按 UTF-8 解释（覆盖绝大多数档案）。
+- **ZIP 拼接修复需要等大副本**（写到 `~/.cache/lnzip/fixed/`），超大档案要留意磁盘空间；
+  `bash scripts/clean.sh` 会清掉这份缓存。
+- 文件系统删除不可撤销（产品不含删除能力）；列表末行在极小窗口下会被状态栏裁切。
 
 ## 许可证
 
@@ -251,9 +259,13 @@ gh variable set GITCODE_USER  --repo unknowbug/lnzip --body xiao19881026   # 可
 
 ## 发布状态
 
-**1.4.0 起为受支持版本（当前 1.4.2）。** 更早的 Release（1.0.0–1.3.13）存在已知缺陷（解压漏文件、
-伪装包打不开、进度框卡死、"无限重解"等），已从 Releases 页面撤下，仅供历史归档；
-排障请以 1.4.0 为基准。
+**当前受支持版本：2.1.0。**
+
+2.1.0 起解压后端换成 7-Zip 官方 SDK（进程内 `lib7z.so`），界面改为系统原生窗口，
+解压路径上没有删除/搬移/暂存。
+
+更早的 Release（v1.5.x 及以前）因**文件操作逻辑存在隐患**（早期"暂存 + 搬移"实现曾导致
+目标目录被误删）已全部下架，源码与 tag 保留在仓库中仅供对照。
 
 ## 开发：改动自检
 
@@ -292,8 +304,10 @@ bash scripts/audit.sh     # 单测 + clippy + 静态禁令（删除调用、默�
 
 ## 文档索引
 
-- 架构与判据：`.investigations/000-架构设计/架构设计.md`
-- 7z 行为账本：`knowledge/discovered/7z-cli.md`
-- 实现日志：`.investigations/100-实现记录/实现日志.md`
-- 审查意见：`reviews/`（四轮独立审查，含 verdict 与逐条修复回应）
-- 截图：`docs/screenshots/`
+- 架构铁律（禁止拿文件系统当草稿纸）：[docs/ARCHITECTURE-RULES.md](docs/ARCHITECTURE-RULES.md)
+- 改动自检清单（每个语义的唯一出处表、必须补的端到端用例）：[docs/CHANGE-CHECKLIST.md](docs/CHANGE-CHECKLIST.md)
+- 已知边界与未实现项：[docs/KNOWN-LIMITS.md](docs/KNOWN-LIMITS.md)
+- 第三方组件与许可：[docs/THIRD-PARTY.md](docs/THIRD-PARTY.md)
+- 截图：[docs/screenshots/](docs/screenshots/)
+
+开发过程中的审查记录与调研日志属内部过程文件，不随仓库分发。
