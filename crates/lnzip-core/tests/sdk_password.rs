@@ -4,7 +4,15 @@ use lnzip_core::sdk;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn have_backend() -> bool { sdk::available() }
+fn have_backend() -> bool {
+    if sdk::available() {
+        return true;
+    }
+    if std::env::var_os("LNZIP_REQUIRE_SDK").is_some() {
+        panic!("解压后端 lib7z.so 不可用：{}", sdk::unavailable_reason());
+    }
+    false
+}
 
 fn tmp(tag: &str) -> PathBuf {
     let p = std::env::temp_dir().join(format!("lnzip-pw-{tag}-{}", std::process::id()));

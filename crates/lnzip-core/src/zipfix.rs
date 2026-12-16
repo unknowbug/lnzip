@@ -573,6 +573,28 @@ pub fn repair_to_with_progress(
     out: &Path,
     mut progress: impl FnMut(u32),
 ) -> io::Result<Option<ZipFix>> {
+    // 绝不覆盖源档案：输出路径是符号链接、或与源是同一个文件（含硬链接）时拒绝。
+    if let Ok(md) = std::fs::symlink_metadata(out) {
+        if md.file_type().is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "修复输出路径是符号链接，拒绝写入",
+            ));
+        }
+        if let Ok(src_md) = std::fs::metadata(path) {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                if src_md.dev() == md.dev() && src_md.ino() == md.ino() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "修复输出不能与源档案是同一个文件",
+                    ));
+                }
+            }
+            let _ = src_md;
+        }
+    }
     let Some(fix) = analyze(path)? else {
         return Ok(None);
     };
@@ -907,6 +929,21 @@ mod tests {
         repair_to(&path, &out).unwrap().expect("应能修复");
         let data = std::fs::read(&out).unwrap();
         assert_eq!(&data[0..4], b"PK\x03\x04");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn repair_refuses_to_overwrite_source() {
+        let dir = std::env::temp_dir().join(format!("lnzip-selfrepair-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let prefix = vec![0xABu8; 64];
+        let src = dir.join("a.bin");
+        std::fs::write(&src, make_zip(&[("a.txt", b"hello")], &prefix, true)).unwrap();
+        let before = std::fs::read(&src).unwrap();
+        let err = repair_to(&src, &src).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(std::fs::read(&src).unwrap(), before, "源档案必须保持原样");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

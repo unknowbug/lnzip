@@ -372,8 +372,6 @@ pub struct Task {
     pub estimate: Option<(u64, Vec<EstimateRow>)>,
     /// ZIP 修复产物路径
     pub zipfix_out: Option<PathBuf>,
-    /// 解压用哪个后端：None = 7z，Some("unrar") = RAR 回退
-    pub ext_tool: Option<String>,
 }
 
 impl Task {
@@ -599,8 +597,6 @@ pub struct App {
     pub dialog_gen: u32,
     /// 取消请求发出的时刻（用于看门狗：线程不响应时强制清任务）
     pub cancel_requested_at: Option<std::time::Instant>,
-    /// 「7z 不支持该方法 → 换 unrar」这类自动重试的次数上限（防打转）
-    pub unsupported_retries: u32,
     /// 防重复解压的死循环闸门：(档案, 目标, 次数, 首次时刻)
     pub extract_guard: Option<(PathBuf, PathBuf, u32, std::time::Instant)>,
     /// 上次落盘窗口位置的时刻（节流用）
@@ -657,7 +653,6 @@ impl App {
             pending_pos: std::cell::Cell::new(None),
             pos_saved_at: std::cell::Cell::new(std::time::Instant::now()),
             extract_guard: None,
-            unsupported_retries: 0,
             cancel_requested_at: None,
             path_input: String::new(),
             path_combo_rect: egui::Rect::NOTHING,

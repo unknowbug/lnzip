@@ -260,7 +260,6 @@ impl App {
         a.push(Act::TbTest);
         b.push(ToolButton::new(ToolIcon::View, "查看"));
         a.push(Act::TbView);
-        a.push(Act::TbDelete);
 
         b.push(ToolButton::new(ToolIcon::Find, "查找").sep());
         a.push(Act::TbFind);
@@ -274,6 +273,8 @@ impl App {
             ToolButton::new(ToolIcon::Sfx, "SFX").off()
         });
         a.push(Act::TbSfx);
+        // 按钮与动作必须一一对应：下标错位会让「查找」执行「删除」。
+        assert_eq!(b.len(), a.len(), "工具栏按钮与动作表长度不一致");
         (b, a)
     }
 

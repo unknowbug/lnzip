@@ -5,10 +5,10 @@
 
 | 项 | 现状 | 说明 |
 |---|---|---|
-| 符号链接条目 | 能识别 `kpidSymLink`；能建就建链接，建不出来退回普通文件 | 7z 需 `-snl` 才存链接；tar 里的链接会尽量还原 |
+| 符号链接条目 | tar 的 `S_IFLNK` 条目（链接目标即数据流）在 kOK 时建链接；建不出来退回普通文件 | 7z 需 `-snl` 才存链接；父目录会按需补建 |
 | 硬链接条目 | 按普通文件解出（内容正确，只是不共享 inode） | `kpidHardLink` 未处理 |
-| 多卷 `.001` | ✅ 可用（7-Zip 的 Split handler 自己读后续卷） | 实测 `split.zip.001` 可列出并解压 |
-| 多卷 `.partN.rar` / 多卷 CAB 续卷 | 未实现 `IArchiveOpenVolumeCallback` | 需要把兄弟卷喂给 handler，属内存回调，不涉及文件操作。副作用：CVE-2026-125742 这类"续卷"漏洞在本项目不可达 |
+| 多卷 `.001` | ✅ 可用（`seven_shim.cpp` 在打开阶段按 `.001/.002…` 顺序把各卷拼成连续 `IInStream`） | 适用于 7-Zip CLI `-v` 产生的字节分卷（如 `.7z.001`）；回归测试 `split_7z_volumes_open_and_extract` |
+| 多卷 `.partN.rar` / 多卷 CAB 续卷 / 标准多盘 ZIP | 未实现 `IArchiveOpenVolumeCallback` | 需要把兄弟卷喂给 handler，属内存回调，不涉及文件操作。副作用：CVE-2026-125742 这类"续卷"漏洞在本项目不可达 |
 | 档案内时间戳/权限 | ✅ 已实现，且是**解压对话框里的可选项「还原文件时间戳与权限」，默认勾选** | 来自 `kpidMTime` / `kpidPosixAttrib`；关掉则用当前时间与默认权限 |
 | unrar 第二解码器 | 未接（当前 RAR 由 7-Zip 解码，含加密 RAR5） | 若日后需要，只用 `unrar p` 流式输出，禁止 `unrar x -o<dir>` |
 | 取消解压 | 只在条目边界生效；已写的半成品文件保留 | 与"不删除"原则一致 |

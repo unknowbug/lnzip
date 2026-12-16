@@ -1,4 +1,4 @@
-//! lnzip-core —— 归档后端（7z 子进程）与数据模型。
+//! lnzip-core —— 归档后端（解压走进程内 7-Zip SDK，压缩/测试走 7z 子进程）与数据模型。
 
 pub mod model;
 pub mod seven;

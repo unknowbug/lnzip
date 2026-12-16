@@ -29,8 +29,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libgl1-mesa-dev libx11-dev libxkbcommon-dev libwayland-dev \
                                   libxkbcommon-x11-dev 7zip fonts-noto-cjk
+      - name: 构建解压后端 lib7z.so（SDK 测试不能静默跳过）
+        run: bash scripts/build-7zip.sh
       - name: 单测
         run: cargo test --workspace
+        env:
+          LNZIP_REQUIRE_SDK: "1"
       - name: 构建 release
         run: cargo build --release --workspace
 

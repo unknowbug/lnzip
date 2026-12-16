@@ -21,7 +21,7 @@ bash scripts/audit.sh      # 测试 + clippy + 静态禁令，全绿才允许 co
 | 语义 | 唯一出处 | 谁在强制 | 新增入口时必须做什么 |
 |---|---|---|---|
 | 解压默认目标 | `crates/lnzip-app/src/policy.rs` → `default_extract_dest(EntryPoint, DestCtx)` | `tests/architecture.rs::extract_default_dest_has_a_single_source` + `every_extract_entry_goes_through_policy` | 给 `EntryPoint` 加变体 → `match` 编译不过 → 补规则 + 补测试 |
-| 删除能力 | `crates/lnzip-core/src/safe_fs.rs`（只有 `move_into` / `remove_own_temp`） | `tests/safety.rs`（产品代码出现 `remove_*` 即失败）+ `architecture.rs::destructive_capability_lives_only_in_safe_fs` | 不允许新增；要删东西先改这份文档 |
+| 删除能力 | `crates/lnzip-core/src/safe_fs.rs`（只有 `remove_own_temp`，限 `$TMPDIR/lnzip-*` 普通文件） | `tests/safety.rs`（产品代码出现 `remove_*` 即失败）+ `architecture.rs::destructive_capability_lives_only_in_safe_fs` | 不允许新增；要删东西先改这份文档 |
 | 下拉外观 | `crates/lnzip-ui/src/widgets.rs` → `popup_list()` | 由 `combo_box_at` / 地址栏 / 口令下拉共用 | 不许自绘列表，一律调它 |
 | 对话框栈 | `crates/lnzip-app/src/shell.rs` → `draw_dialogs()` | `architecture.rs::dialogs_have_a_single_draw_path`（含空占位清理那段必须在） | 新对话框只实现 `Dialog` 分支，不自己 push/pop 绘制 |
 | 解压参数（7z 命令行） | `crates/lnzip-core/src/seven.rs` → `extract_args()` / `add_args()` | `seven.rs` 单测（开关顺序、`--`、禁 `-r`） | 加开关必须同时补单测 |

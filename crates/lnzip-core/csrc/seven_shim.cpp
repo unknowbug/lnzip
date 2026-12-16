@@ -119,6 +119,100 @@ Z7_COM7F_IMF(OpenCb::CryptoGetTextPassword(BSTR *out)) {
   return StringToBstr(pw, out);
 }
 
+// ---- 分卷（.001/.002/...）：把多个卷拼成一个连续 IInStream --------------
+//
+// 7-Zip CLI 遇到 .7z.001 时由 Split handler + IArchiveOpenVolumeCallback 拼流；
+// 我们没有该回调，于是此前任何 .001 分卷都打不开（报告"格式不支持或文件损坏"）。
+// 这里直接在打开阶段按 .001/.002/… 拼出等效的连续流，再交给普通 handler 解析。
+class CVolumeStream Z7_final : public IInStream, public IStreamGetSize, public CMyUnknownImp {
+  Z7_IFACES_IMP_UNK_3(IInStream, ISequentialInStream, IStreamGetSize)
+ public:
+  struct Vol {
+    CMyComPtr<IInStream> stream;
+    UInt64 start;
+    UInt64 size;
+  };
+  std::vector<Vol> vols;
+  UInt64 total = 0;
+  UInt64 pos = 0;
+
+  bool Add(const std::string &path) {
+    CInFileStream *f = new CInFileStream();
+    if (!f->Open(path.c_str())) {
+      delete f;
+      return false;
+    }
+    CMyComPtr<IInStream> s = f;
+    UInt64 sz = 0;
+    if (s->Seek(0, STREAM_SEEK_END, &sz) != S_OK || s->Seek(0, STREAM_SEEK_SET, nullptr) != S_OK)
+      return false;
+    vols.push_back(Vol{s, total, sz});
+    total += sz;
+    return true;
+  }
+  size_t Count() const { return vols.size(); }
+};
+
+Z7_COM7F_IMF(CVolumeStream::Read(void *data, UInt32 size, UInt32 *processedSize)) {
+  if (processedSize) *processedSize = 0;
+  if (size == 0 || pos >= total) return S_OK;
+  UInt32 done = 0;
+  Byte *out = (Byte *)data;
+  while (done < size && pos < total) {
+    size_t vi = 0;
+    while (vi + 1 < vols.size() && pos >= vols[vi].start + vols[vi].size) vi++;
+    const Vol &v = vols[vi];
+    UInt64 local = pos - v.start;
+    if (local >= v.size) break;
+    UInt32 want = size - done;
+    UInt64 remain = v.size - local;
+    if ((UInt64)want > remain) want = (UInt32)remain;
+    if (v.stream->Seek((Int64)local, STREAM_SEEK_SET, nullptr) != S_OK) break;
+    UInt32 got = 0;
+    HRESULT hr = v.stream->Read(out + done, want, &got);
+    done += got;
+    pos += got;
+    if (hr != S_OK || got == 0) break;
+  }
+  if (processedSize) *processedSize = done;
+  return S_OK;
+}
+
+Z7_COM7F_IMF(CVolumeStream::Seek(Int64 offset, UInt32 seekOrigin, UInt64 *newPosition)) {
+  Int64 base = 0;
+  if (seekOrigin == STREAM_SEEK_SET) base = 0;
+  else if (seekOrigin == STREAM_SEEK_CUR) base = (Int64)pos;
+  else if (seekOrigin == STREAM_SEEK_END) base = (Int64)total;
+  else return STG_E_INVALIDFUNCTION;
+  Int64 np = base + offset;
+  if (np < 0) return STG_E_INVALIDFUNCTION;
+  if ((UInt64)np > total) np = (Int64)total;
+  pos = (UInt64)np;
+  if (newPosition) *newPosition = pos;
+  return S_OK;
+}
+
+Z7_COM7F_IMF(CVolumeStream::GetSize(UInt64 *size)) {
+  if (!size) return E_INVALIDARG;
+  *size = total;
+  return S_OK;
+}
+
+// 路径最后一段是 .001 / .002… 这种纯数字后缀时，返回去掉后缀的前缀
+static bool SplitBaseName(const char *path, std::string &base) {
+  std::string p(path);
+  const size_t slash = p.find_last_of('/');
+  const size_t dot = p.find_last_of('.');
+  if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) return false;
+  const std::string ext = p.substr(dot + 1);
+  if (ext.size() < 3) return false;
+  for (size_t i = 0; i < ext.size(); i++) {
+    if (ext[i] < '0' || ext[i] > '9') return false;
+  }
+  base = p.substr(0, dot);
+  return true;
+}
+
 // ---- 解压回调：GetStream 决定落盘路径 -----------------------------------
 class ExtractCb Z7_final : public IArchiveExtractCallback,
                            public ICryptoGetTextPassword,
@@ -230,14 +324,33 @@ extern "C" {
 void *lz_open(const char *path, const char *password, char *err, int err_cap, int *out_pw_needed) {
   auto *h = new Handle();
 
-  CInFileStream *fs = new CInFileStream();
-  if (!fs->Open(path)) {
-    delete fs;
-    delete h;
-    if (err && err_cap > 0) snprintf(err, (size_t)err_cap, "打不开文件");
-    return nullptr;
+  // 分卷：path 形如 *.001 时先按 .001/.002/… 拼成连续流；不足两卷则当普通文件
+  {
+    std::string base;
+    if (SplitBaseName(path, base)) {
+      CVolumeStream *spec = new CVolumeStream();
+      for (int i = 1; i <= 999; i++) {
+        char ext[16];
+        snprintf(ext, sizeof(ext), ".%03d", i);
+        if (!spec->Add(base + ext)) break;
+      }
+      if (spec->Count() >= 2) {
+        h->stream = spec;   // CMyComPtr 接管引用
+      } else {
+        delete spec;
+      }
+    }
   }
-  h->stream = fs;
+  if (!h->stream) {
+    CInFileStream *fs = new CInFileStream();
+    if (!fs->Open(path)) {
+      delete fs;
+      delete h;
+      if (err && err_cap > 0) snprintf(err, (size_t)err_cap, "打不开文件");
+      return nullptr;
+    }
+    h->stream = fs;
+  }
 
   CodecsInfo *codecs_spec = new CodecsInfo();
   CMyComPtr<ICompressCodecsInfo> codecs;

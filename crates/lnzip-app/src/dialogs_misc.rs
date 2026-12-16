@@ -415,7 +415,6 @@ pub fn draw_overwrite(
             d.names.clone(),
             opts,
             d.open_after,
-            crate::state::App::pick_backend(&d.archive),
         );
         return true;
     }
@@ -579,19 +578,15 @@ pub fn draw_options(app: &mut App, ctx: &egui::Context, d: &mut OptionsDialog, r
                     d.draft.show_statusbar = !d.draft.show_statusbar;
                 }
                 let ck3 = Rect::from_min_size(pos2(content.left() + 4.0, ck2.bottom() + 6.0), vec2(content.width(), 16.0));
-                if w::checkbox(ui, ck3, "删除前确认", d.draft.confirm_delete, true).clicked() {
-                    d.draft.confirm_delete = !d.draft.confirm_delete;
-                }
-                let ck4 = Rect::from_min_size(pos2(content.left() + 4.0, ck3.bottom() + 6.0), vec2(content.width(), 16.0));
-                if w::checkbox(ui, ck4, "打开加密档案时自动试用密码管理器中的密码", d.draft.auto_try_passwords, true).clicked() {
+                if w::checkbox(ui, ck3, "打开加密档案时自动试用密码管理器中的密码", d.draft.auto_try_passwords, true).clicked() {
                     d.draft.auto_try_passwords = !d.draft.auto_try_passwords;
                 }
-                let ck5 = Rect::from_min_size(pos2(content.left() + 4.0, ck4.bottom() + 6.0), vec2(content.width(), 16.0));
-                if w::checkbox(ui, ck5, "文件夹排在文件前面", d.draft.dirs_first, true).clicked() {
+                let ck4 = Rect::from_min_size(pos2(content.left() + 4.0, ck3.bottom() + 6.0), vec2(content.width(), 16.0));
+                if w::checkbox(ui, ck4, "文件夹排在文件前面", d.draft.dirs_first, true).clicked() {
                     d.draft.dirs_first = !d.draft.dirs_first;
                 }
                 ui.painter().with_clip_rect(content).text(
-                    pos2(content.left() + 4.0, ck5.bottom() + 22.0),
+                    pos2(content.left() + 4.0, ck4.bottom() + 22.0),
                     Align2::LEFT_CENTER,
                     format!("7z: {seven}"),
                     font(),
@@ -648,7 +643,6 @@ pub fn draw_options(app: &mut App, ctx: &egui::Context, d: &mut OptionsDialog, r
     if do_apply || do_ok {
         app.settings.show_toolbar = d.draft.show_toolbar;
         app.settings.show_statusbar = d.draft.show_statusbar;
-        app.settings.confirm_delete = d.draft.confirm_delete;
         app.settings.auto_try_passwords = d.draft.auto_try_passwords;
         app.settings.dirs_first = d.draft.dirs_first;
         app.settings.save(&crate::sys::config_path());

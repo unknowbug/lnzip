@@ -1,7 +1,8 @@
-//! Lnzip —— WinRAR 界面 1:1 复刻的归档管理器，压缩内核委托系统 7z。
+//! Lnzip —— WinRAR 界面 1:1 复刻的归档管理器。
 //!
-//! 程序本体不含任何压缩算法实现：列举 / 解压 / 压缩 / 测试 / 删除
-//! 全部通过 `/usr/bin/7z` 子进程完成，界面为纯自绘 Win32 classic 控件。
+//! 程序本体不含任何压缩算法实现：解压/列举走进程内 7-Zip SDK（lib7z.so），
+//! 压缩/测试委托系统 `/usr/bin/7z`（RAR 测试可用 unrar），界面为纯自绘 Win32 classic 控件。
+//! 产品不提供删除能力。
 
 mod actions;
 mod policy;

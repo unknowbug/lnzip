@@ -17,7 +17,9 @@ if [ -d vendor/7zip ]; then
   find vendor/7zip -name '*.o' -delete 2>/dev/null || true
 fi
 # 4) 归档/修复产生的临时副本（safe_fs 命名空间之外的自家缓存放这里）
-rm -rf "$HOME/.cache/lnzip" 2>/dev/null || true
+if [ -n "${HOME:-}" ] && [ "$HOME" != "/" ] && [ -d "$HOME/.cache/lnzip" ]; then
+  rm -rf -- "$HOME/.cache/lnzip" 2>/dev/null || true
+fi
 
 after=$(du -sh . 2>/dev/null | cut -f1)
 echo "工作区：$before → $after"

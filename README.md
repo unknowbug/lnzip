@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.75%2B-orange.svg)](Cargo.toml)
-[![Tests](https://img.shields.io/badge/tests-96%20passing-brightgreen.svg)](crates)
+[![Tests](https://img.shields.io/badge/tests-102%20passing-brightgreen.svg)](crates)
 
 **WinRAR 界面 1:1 复刻的归档管理器**：Rust + 自绘 Win32 classic 控件，压缩内核完全委托系统 `7z`
 （`/usr/bin/7z`）子进程**做压缩**；**解压走 7-Zip 官方 SDK**（随包分发 `lib7z.so`，
@@ -47,10 +47,10 @@ crates/
 
 ### deb 包（Deepin / Debian / Ubuntu 系）
 
-从 [Releases](https://github.com/unknowbug/lnzip/releases/latest) 下载 `lnzip_2.1.0-1_amd64.deb`：
+从 [Releases](https://github.com/unknowbug/lnzip/releases/latest) 下载 `lnzip_2.1.2-1_amd64.deb`：
 
 ```bash
-sudo dpkg -i lnzip_2.1.0-1_amd64.deb     # 缺依赖时：sudo apt -f install
+sudo dpkg -i lnzip_2.1.2-1_amd64.deb     # 缺依赖时：sudo apt -f install
 ```
 
 也可本地打包：`bash scripts/build-deb.sh` → `dist/`。
@@ -63,7 +63,7 @@ sudo dpkg -i lnzip_2.1.0-1_amd64.deb     # 缺依赖时：sudo apt -f install
 
 ```bash
 cargo build --release          # 产物 target/release/lnzip
-cargo test                     # 96 条单测
+cargo test                     # 102 条单测
 ./target/release/lnzip [路径或档案]
 bash scripts/build-deb.sh      # 打 deb → dist/
 ```
@@ -132,8 +132,8 @@ LNZIP_CLICK_DEBUG=1 ./target/release/lnzip  # 打印点击命中的图层（排�
 | 加密档案 | ✅ 7z-AES / 头部加密（`-mhe`）/ ZIP-AES / ZipCrypto；口令按 **UTF-8** 解码（中文口令可用） | `sdk` + `kpidEncrypted` |
 | 压缩（新建 / 追加 / 2 种更新方式） | ✅ 7z；zip/tar 支持基础压缩 | `7z a ...`（系统 7z） |
 | 分卷 / SFX / 固实 / 字典大小 | ✅（固实与字典仅 7z） | `-v<size>` / `-sfx<7zCon.sfx>` / `-ms` / `-m0=LZMA2:d=` |
-| 压缩后删除源文件 / 压缩后测试 / 排除掩码 / 保存完整路径 | ✅ | 后置动作 + `-x!<mask>` / `-spf` |
-| 测试（工具栏/菜单/右键） | ✅ | `sdk`（无口令）/ unrar（RAR 专用） |
+| 压缩后测试 / 排除掩码 / 保存完整路径 | ✅ | 后置动作（不删除源文件，产品无删除能力）+ `-x!<mask>` / `-spf` |
+| 测试（工具栏/菜单/右键） | ✅ | `7z t`（非 RAR）/ unrar（RAR 专用） |
 | 密码管理器 | ✅ 描述 / 密码 / 用于；增删改、上下移、显示密码 | — |
 | 右键菜单 | ✅ 解压到… / 解压到当前文件夹 / 测试 / 查看 / 添加到压缩 / 复制路径 / 信息 / 打开所在文件夹 | — |
 | 查看（双击档案内文件） | ✅ 解到 `<tmp>/lnzip-<CRC32>-<毫秒>/` 后用系统默认程序打开，由系统 tmp 清理 | `safe_fs::view_dir_for` |
@@ -202,7 +202,7 @@ lnzip --extract-here 档案.zip   # 连面板都不弹：直接解到档案所�
 | Ctrl+F | 查找 | Alt+V | 查看 |
 | Ctrl+A | 全选 | Alt+F | 查找 |
 | Ctrl+S | 设置 | Delete | —（无删除能力） |
-| Ctrl+2/3/4 | 详细信息 / 列表 / 大图标 | F2 | 重命名（列表内） |
+| Ctrl+2/3/4 | 详细信息 / 列表 / 大图标 | — | — |
 | F5 | 刷新 | Enter | 打开 |
 | Backspace | 上一级 | Esc | 关闭菜单/弹出层 |
 
@@ -211,9 +211,9 @@ lnzip --extract-here 档案.zip   # 连面板都不弹：直接解到档案所�
 解压后端是 7-Zip 26.06 SDK，格式覆盖与 7-Zip 本体一致（60 种 handler）。
 以下是**明确未做**的部分（详见 [docs/KNOWN-LIMITS.md](docs/KNOWN-LIMITS.md)）：
 
-- **符号链接条目**：能识别 `kpidSymLink`，能建就建链接，建不出来退回普通文件（7z 需 `-snl` 才存链接）。
+- **符号链接条目**：tar 的 `S_IFLNK` 条目（链接目标作为数据流）按符号链接还原；建不出来时退回普通文件（7z 需 `-snl` 才存链接）。
 - **硬链接条目**：按普通文件解出（内容正确，但不共享 inode）。
-- **多卷 `.partN.rar`**：未实现 `IArchiveOpenVolumeCallback`（`.zip.001` 这类 Split 分卷可用）。
+- **多卷 `.partN.rar`**：未实现 `IArchiveOpenVolumeCallback`（`.7z.001` 这类数字分卷由 SDK 打开时按 `.001/.002…` 拼成连续流，可用）。
 - **unrar 第二解码器**：未接。RAR/RAR5（含加密）由 7-Zip 直接解码；只有 RAR 的「测试」仍优先用 unrar。
 - **取消解压**：只在条目边界生效，已写的半成品文件保留（与"不删除用户数据"一致）。
 - **RAR 创建**：Linux 无授权编码器，不可用。
@@ -230,7 +230,7 @@ MIT，见 [LICENSE](LICENSE)。本项目不含 WinRAR 的图标/字体等任何�
 
 ## 发布状态
 
-**当前受支持版本：2.1.0。**
+**当前受支持版本：2.1.2。**
 
 2.1.0 起解压后端换成 7-Zip 官方 SDK（进程内 `lib7z.so`），界面改为系统原生窗口，
 解压路径上没有删除/搬移/暂存。

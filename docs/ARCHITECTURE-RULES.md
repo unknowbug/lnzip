@@ -59,6 +59,15 @@
 不允许出现"先解到 A 再搬到 B"的任何形态；不允许出现"7z/unrar 命令行兜底"来绕过这条
 （兜底就等于回到搬移）。若某格式解析不了，就明确报错，而不是绕。
 
+### 写穿防护（symlink）
+
+* 落盘路径的**祖先目录**里出现符号链接（归档内建的，或目标里原有的）→ 跳过该条目；
+* 目标本身已是符号链接（含悬空链接）→ 绝不创建/覆盖，直接跳过；
+* 延迟创建的目录在真正 `create_dir_all` 前复查一次祖先链（防后出现的 symlink 占位）；
+* `zipfix::repair_to` 拒绝输出路径是符号链接、或与源档案同一文件（含硬链接）。
+* 回归用例：`crates/lnzip-core/tests/sdk_extract.rs` 的 `symlink_escape_*` /
+  `existing_symlink_target_is_not_followed` / `deferred_dir_creation_*`。
+
 ## 五、提交前
 
 ```bash

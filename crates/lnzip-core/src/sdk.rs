@@ -317,11 +317,44 @@ fn unique_name(p: &Path) -> PathBuf {
             None => format!("{stem} ({n})"),
         };
         let cand = parent.join(name);
-        if !cand.exists() {
+        // 用 symlink_metadata：悬空符号链接也算「已存在」，不能当成空位
+        if std::fs::symlink_metadata(&cand).is_err() {
             return cand;
         }
     }
-    parent.join(format!("{stem} (copy)"))
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    parent.join(format!("{stem} ({stamp})"))
+}
+
+/// 目标路径相对解压根的**祖先目录**里不得出现符号链接。
+/// 否则 `dest/link/pwn`（link 是归档里刚建好的 symlink）会把数据写到解压目标之外；
+/// 同理 `dest/sub` 若是指向别处的 symlink，也不能顺着写进去。
+fn symlink_in_ancestors(dest: &Path, target: &Path) -> bool {
+    let Ok(rel) = target.strip_prefix(dest) else { return true };
+    let comps: Vec<_> = rel.components().collect();
+    if comps.len() <= 1 {
+        return false;
+    }
+    let mut cur = dest.to_path_buf();
+    for c in &comps[..comps.len() - 1] {
+        cur.push(c.as_os_str());
+        if let Ok(md) = std::fs::symlink_metadata(&cur) {
+            if md.file_type().is_symlink() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// 目标本身已存在且是符号链接（含悬空链接）。
+fn target_is_symlink(target: &Path) -> bool {
+    std::fs::symlink_metadata(target)
+        .map(|md| md.file_type().is_symlink())
+        .unwrap_or(false)
 }
 
 struct Ctx {
@@ -334,8 +367,13 @@ struct Ctx {
     current: Option<std::fs::File>,
     pending: Option<PathBuf>,      // 已决定路径但还没创建文件（等第一条数据）
     pending_dirs: Vec<PathBuf>,    // 已掠过、等 kOK 再建的目录
-    last_target: Option<PathBuf>,  // 当前条目最终落盘路径
-    pending_index: u32,
+    last_target: Option<PathBuf>,  // 当前文件条目最终落盘路径
+    /// 当前正在落盘的**文件**条目索引；目录/跳过/symlink 时为 None。
+    /// done_cb 只在索引匹配时处理，避免目录的 mtime/权限被套到上一个文件上。
+    active_file_index: Option<u32>,
+    /// tar 等归档把符号链接存成「S_IFLNK + 数据即链接目标」：先收数据，
+    /// kOK 时再建链接（口令错/CRC 错时不落任何东西）。
+    pending_link: Option<(u32, PathBuf, Vec<u8>)>,
     current_target: Vec<u8>, // CString 缓冲（含结尾 NUL）
     progress: Option<Box<dyn FnMut(u64)>>,
     error: Option<String>,
@@ -357,13 +395,29 @@ impl Ctx {
         let rel = crate::selection::strip(&e.path, &self.anchor).to_string();
         let rel = safe_rel(&rel)?.to_string();
         let target = self.dest.join(&rel);
+        // 路径穿越/写穿防护：祖先里出现符号链接就跳过这个条目
+        if symlink_in_ancestors(&self.dest, &target) {
+            self.report.skipped += 1;
+            return None;
+        }
+        let target_present = std::fs::symlink_metadata(&target).is_ok();
         if e.is_dir {
+            // 目录位置是符号链接时不去顺着创建/合并
+            if target_is_symlink(&target) {
+                self.report.skipped += 1;
+                return None;
+            }
             self.picked_dirs += 1;
             return Some((target, true));
         }
         if let Some(link) = &e.symlink {
             // 符号链接条目：优先原样建链接；建不出来就退回普通文件，别把条目丢掉
-            if !target.exists() {
+            if !target_present {
+                // 父目录可能是延迟创建的目录条目（尚未 flush），先补建，
+                // 否则深层 symlink 的 create_symlink 必然 ENOENT → 退化成普通文件。
+                if let Some(parent) = target.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
                 let t = std::path::PathBuf::from(link);
                 if crate::safe_fs::create_symlink(&t, &target).is_ok() {
                     self.picked_files += 1;
@@ -375,7 +429,12 @@ impl Ctx {
             }
         }
         self.picked_files += 1;
-        if target.exists() {
+        if target_is_symlink(&target) {
+            // 已存在的符号链接绝不跟随（File::create 会写穿到链接目标）
+            self.report.skipped += 1;
+            return None;
+        }
+        if target_present {
             match self.existing {
                 Existing::Replace => {}
                 Existing::Skip => {
@@ -392,6 +451,11 @@ impl Ctx {
 /// 把等着的目录真正建出来（只在确认口令可用、或整体成功后调用）
 fn flush_pending_dirs(ctx: &mut Ctx) {
     for d in ctx.pending_dirs.drain(..) {
+        // 延迟创建期间路径上可能已经被后面的 symlink 条目占位：再查一次，绝不顺着链接建目录
+        if symlink_in_ancestors(&ctx.dest, &d) || target_is_symlink(&d) {
+            ctx.report.skipped += 1;
+            continue;
+        }
         let _ = std::fs::create_dir_all(&d);
     }
 }
@@ -441,7 +505,8 @@ pub fn extract(plan: &Plan, progress: impl FnMut(u64) + 'static) -> Result<Repor
         pending: None,
         pending_dirs: Vec::new(),
         last_target: None,
-        pending_index: 0,
+        active_file_index: None,
+        pending_link: None,
         current_target: Vec::new(),
         progress: Some(Box::new(progress)),
         error: None,
@@ -461,8 +526,27 @@ pub fn extract(plan: &Plan, progress: impl FnMut(u64) + 'static) -> Result<Repor
                     // 若口令错了，立刻建目录就会在目标盘留下空壳（用户实测）。
                     // 记下来，等该条目 7-Zip 报 kOK（done_cb）再建。
                     ctx.current = None;
+                    ctx.pending = None;
+                    ctx.active_file_index = None;
+                    ctx.pending_link = None;
                     ctx.pending_dirs.push(target.clone());
                 } else {
+                    // tar/Posix 式 symlink：属性里是 S_IFLNK，链接目标作为数据流给出
+                    let posix_link = ctx
+                        .entries
+                        .as_ref()
+                        .and_then(|es| es.get(index as usize))
+                        .map(|e| e.symlink.is_none() && (e.posix_attrib & 0o170000) == 0o120000)
+                        .unwrap_or(false);
+                    if posix_link {
+                        ctx.current = None;
+                        ctx.pending = None;
+                        ctx.active_file_index = None;
+                        ctx.pending_link = Some((index, target.clone(), Vec::new()));
+                        let s = CString::new(target.to_string_lossy().as_bytes()).unwrap_or_default();
+                        ctx.current_target = s.into_bytes_with_nul();
+                        return ctx.current_target.as_mut_ptr() as *mut c_char;
+                    }
                     // 文件：父目录也不在这里建，等第一份数据到达时再建（见 data_cb）
                     // 惰性创建：等第一条数据到达才建文件。
                     // 这样"解密失败/CRC 错误"的条目不会在磁盘上留下 0 字节残骸
@@ -470,7 +554,8 @@ pub fn extract(plan: &Plan, progress: impl FnMut(u64) + 'static) -> Result<Repor
                     ctx.current = None;
                     ctx.pending = Some(target.clone());
                     ctx.last_target = Some(target.clone());
-                    ctx.pending_index = index;
+                    ctx.active_file_index = Some(index);
+                    ctx.pending_link = None;
                 }
                 let s = CString::new(target.to_string_lossy().as_bytes()).unwrap_or_default();
                 ctx.current_target = s.into_bytes_with_nul();
@@ -478,18 +563,32 @@ pub fn extract(plan: &Plan, progress: impl FnMut(u64) + 'static) -> Result<Repor
             }
             None => {
                 ctx.current = None;
+                ctx.pending = None;
+                ctx.active_file_index = None;
+                ctx.pending_link = None;
                 std::ptr::null_mut()
             }
         }
     }
 
-    unsafe extern "C" fn data_cb(user: *mut c_void, _idx: u32, data: *const c_void, len: u32) -> u32 {
+    unsafe extern "C" fn data_cb(user: *mut c_void, idx: u32, data: *const c_void, len: u32) -> u32 {
         let ctx = &mut *(user as *mut Ctx);
         use std::io::Write;
+        if let Some((link_idx, _, buf)) = ctx.pending_link.as_mut() {
+            if *link_idx == idx {
+                let slice = std::slice::from_raw_parts(data as *const u8, len as usize);
+                buf.extend_from_slice(slice);
+                return 1;
+            }
+        }
         if ctx.current.is_none() {
             // 第一份可能的数据到达 → 口令是对的 → 把攒下的目录落地
             flush_pending_dirs(ctx);
             if let Some(p) = ctx.pending.take() {
+                if symlink_in_ancestors(&ctx.dest, &p) || target_is_symlink(&p) {
+                    ctx.error = Some(format!("拒绝写入符号链接路径：{}", p.display()));
+                    return 0;
+                }
                 if let Some(parent) = p.parent() {
                     let _ = std::fs::create_dir_all(parent);
                 }
@@ -517,6 +616,26 @@ pub fn extract(plan: &Plan, progress: impl FnMut(u64) + 'static) -> Result<Repor
 
     unsafe extern "C" fn done_cb(user: *mut c_void, index: u32) {
         let ctx = &mut *(user as *mut Ctx);
+        ctx.current = None;                      // 关闭该条目的文件句柄
+        // 数据即链接目标的 symlink 条目：kOK 时补建父目录并创建链接
+        if ctx.pending_link.as_ref().map(|(i, _, _)| *i == index).unwrap_or(false) {
+            let (_, target, buf) = ctx.pending_link.take().unwrap();
+            if let Some(parent) = target.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let dest = String::from_utf8_lossy(&buf).to_string();
+            if crate::safe_fs::create_symlink(Path::new(&dest), &target).is_err() {
+                // 建不出来就退回普通文件（内容 = 链接目标文本），别把条目丢掉
+                let _ = std::fs::write(&target, &buf);
+            }
+            return;
+        }
+        // 目录条目 / 被跳过或由 pick 直接处理的 symlink 也会收到 kOK，
+        // 它们的元数据绝不能套到上一个已写出的文件上。
+        if ctx.active_file_index != Some(index) {
+            return;
+        }
+        ctx.active_file_index = None;
         // 目录条目不在这里建：口令错时 7-Zip 对目录也会给 kOK（目录没有数据），
         // 一旦在此落地就会留下空壳。见 write_ok / 结尾的 flush。
         let mut path = ctx.pending.take();
@@ -527,7 +646,6 @@ pub fn extract(plan: &Plan, progress: impl FnMut(u64) + 'static) -> Result<Repor
             // 已经写过数据：路径记在 last_target 里
             path = ctx.last_target.clone();
         }
-        ctx.current = None;                      // 关闭该条目的文件句柄
         if !ctx.restore_meta {
             return;
         }
