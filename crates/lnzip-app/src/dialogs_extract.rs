@@ -111,10 +111,8 @@ impl ExtractDialog {
         let (archive, entries) = match &app.archive {
             Some(a) => {
                 let sel: Vec<String> = app
-                    .list
-                    .sel
+                    .selected_rows()
                     .iter()
-                    .filter_map(|&i| app.rows.get(i))
                     .map(|r| r.entry.clone())
                     .collect();
                 if std::env::var_os("LNZIP_DEBUG").is_some() {

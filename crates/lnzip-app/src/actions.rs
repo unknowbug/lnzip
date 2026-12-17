@@ -89,17 +89,20 @@ impl App {
 
     /// 状态栏三段
     pub fn status_parts(&self) -> [String; 3] {
-        let n_all = self.rows.len();
-        let bytes_all: u64 = self.rows.iter().filter(|r| r.size_known).map(|r| r.size).sum();
+        let n_all = self.rows.iter().filter(|r| !r.parent).count();
+        let bytes_all: u64 = self
+            .rows
+            .iter()
+            .filter(|r| !r.parent && r.size_known)
+            .map(|r| r.size)
+            .sum();
         let p1 = if self.list.sel.is_empty() {
             format!("{} 个对象, {} 字节", n_all, format_bytes_grouped(bytes_all))
         } else {
-            let k = self.list.sel.len();
-            let bytes: u64 = self
-                .list
-                .sel
+            let sel = self.selected_rows();
+            let k = sel.len();
+            let bytes: u64 = sel
                 .iter()
-                .filter_map(|&i| self.rows.get(i))
                 .filter(|r| r.size_known)
                 .map(|r| r.size)
                 .sum();
@@ -139,14 +142,10 @@ impl App {
         }
     }
 
-    /// 选中的行（**不含**合成的「..」行：它不是真实对象）
+    /// 选中的行（**不含**合成的「..」行：它不是真实对象）。
+    /// 若选中了「..」行，则等价于全选当前列表里的真实行（与 Ctrl+A 一致）。
     pub fn selected_rows(&self) -> Vec<Row> {
-        self.list
-            .sel
-            .iter()
-            .filter_map(|&i| self.rows.get(i).cloned())
-            .filter(|r| !r.parent)
-            .collect()
+        crate::state::resolve_selection(&self.rows, &self.list.sel)
     }
 
 
@@ -1148,14 +1147,29 @@ impl App {
                 let _ = d;
             }
             PostAction::OpenFile(f) => {
-                // 「查看」：解压成功后交给系统默认程序打开
+                // 「查看」：解压成功后若本身是压缩包，直接在 Lnzip 里打开
+                // （xdg-open 对临时目录里的 .zip/.7z 常常没有默认处理程序 → 表现为"打不开"）；
+                // 其它文件仍交给系统默认程序。
                 if f.exists() {
-                    crate::sys::open_with_system(&f);
-                    self.msg = format!(
-                        "已用系统默认程序打开 {}（缓存：{}）",
-                        f.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
-                        f.parent().map(|p| p.display().to_string()).unwrap_or_default()
-                    );
+                    let name = f
+                        .file_name()
+                        .map(|s| s.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    if crate::sys::is_archive_file(&f) {
+                        let cache = f
+                            .parent()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_default();
+                        self.msg = format!("已解出内嵌档案 {name}（缓存：{cache}）");
+                        self.open_archive(f);
+                    } else {
+                        crate::sys::open_with_system(&f);
+                        self.msg = format!(
+                            "已用系统默认程序打开 {}（缓存：{}）",
+                            name,
+                            f.parent().map(|p| p.display().to_string()).unwrap_or_default()
+                        );
+                    }
                 } else {
                     self.msg = "查看失败：文件没有解出".to_string();
                 }

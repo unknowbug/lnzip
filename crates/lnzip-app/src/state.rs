@@ -54,6 +54,27 @@ impl Row {
     }
 }
 
+/// 把列表的原始选中索引换算成"有效选中行"。
+///
+/// 合成的「..」行不是可解压对象，但选中它时应等价于「全选当前列表里的真实行」
+/// （与 Ctrl+A 结果一致），而不是变成空选择。
+pub fn resolve_selection(
+    rows: &[Row],
+    sel: &std::collections::BTreeSet<usize>,
+) -> Vec<Row> {
+    let parent_selected = sel
+        .iter()
+        .any(|&i| rows.get(i).map(|r| r.parent).unwrap_or(false));
+    if parent_selected {
+        return rows.iter().filter(|r| !r.parent).cloned().collect();
+    }
+    sel.iter()
+        .filter_map(|&i| rows.get(i))
+        .filter(|r| !r.parent)
+        .cloned()
+        .collect()
+}
+
 /// 按列比较（名称列区分目录/文件，其余列同值再按名称稳定排序）。
 pub fn cmp_rows(a: &Row, b: &Row, key: SortKey, asc: bool, dirs_first: bool) -> std::cmp::Ordering {
     use std::cmp::Ordering;
@@ -682,5 +703,55 @@ impl App {
 
     pub fn message(&mut self, title: &str, text: &str) {
         self.push_dialog(Dialog::Message(Box::new(crate::dialogs_misc::MessageBox::ok(title, text))));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(name: &str, parent: bool) -> Row {
+        Row {
+            name: name.into(),
+            entry: name.into(),
+            parent,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn selecting_parent_means_all_real_rows() {
+        let rows = vec![row("..", true), row("a.mp4", false), row("b.zip", false)];
+        let mut sel = std::collections::BTreeSet::new();
+        sel.insert(0usize);
+        let out = resolve_selection(&rows, &sel);
+        assert_eq!(out.len(), 2, "选中「..」应等价于全选当前列表的真实行");
+        assert!(out.iter().all(|r| !r.parent));
+        assert_eq!(out[0].name, "a.mp4");
+        assert_eq!(out[1].name, "b.zip");
+    }
+
+    #[test]
+    fn normal_selection_excludes_parent_and_preserves_order() {
+        let rows = vec![row("..", true), row("a.mp4", false), row("b.zip", false)];
+        let mut sel = std::collections::BTreeSet::new();
+        sel.insert(2usize);
+        let out = resolve_selection(&rows, &sel);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].name, "b.zip");
+
+        let empty = std::collections::BTreeSet::new();
+        assert!(resolve_selection(&rows, &empty).is_empty());
+    }
+
+    #[test]
+    fn parent_with_other_rows_still_selects_all_real_rows() {
+        let rows = vec![row("..", true), row("a.mp4", false)];
+        let mut sel = std::collections::BTreeSet::new();
+        sel.insert(1usize);
+        sel.insert(0usize);
+        let out = resolve_selection(&rows, &sel);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].name, "a.mp4");
     }
 }
