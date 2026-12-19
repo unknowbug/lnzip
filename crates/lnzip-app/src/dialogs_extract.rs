@@ -66,7 +66,11 @@ impl ExtractDialog {
     /// 「档案所在目录/<档案名>」。这是与主窗口内解压框的明确分工：
     /// 主窗口内（用户已在程序里操作过）默认上次路径；右键（从文件管理器进来）
     /// 默认贴着这个档案自己的位置。
-    pub fn build_for(archive: PathBuf, base: PathBuf) -> Self {
+    pub fn build_for(
+        archive: PathBuf,
+        base: PathBuf,
+        settings: &crate::state::Settings,
+    ) -> Self {
         // 默认目标 = 档案所在目录/<stem>，与 WinRAR 一致。
         // **不**按内容拍平：档案里存的是 `A269/…`，解到 `…/A269` 下就该得到
         // `…/A269/A269/…`（用户口径：那才是正确结构）。
@@ -95,11 +99,11 @@ impl ExtractDialog {
         Self {
             archive,
             dest: dest.display().to_string(),
-            overwrite_idx: 0,
+            overwrite_idx: settings.extract_overwrite.min(OVERWRITES.len() - 1),
             show_files: false,
-            open_after: true,
-            flat: false,
-            restore_meta: true,
+            open_after: settings.extract_open_after,
+            flat: settings.extract_flat,
+            restore_meta: settings.extract_restore_meta,
             entries: Vec::new(),
             tree,
             tree_sel: None,
@@ -390,5 +394,26 @@ mod tests {
     fn trailing_slash_counts_as_same_path() {
         let h = hist();
         assert_eq!(history_step(&h, "/a/new/", 1).as_deref(), Some("/b/mid"));
+    }
+
+    #[test]
+    fn build_for_uses_saved_extract_settings() {
+        use std::path::PathBuf;
+        let s = crate::state::Settings {
+            extract_open_after: false,
+            extract_flat: true,
+            extract_restore_meta: false,
+            extract_overwrite: 3,
+            ..Default::default()
+        };
+        let d = super::ExtractDialog::build_for(
+            PathBuf::from("/tmp/a.7z"),
+            PathBuf::from("/tmp"),
+            &s,
+        );
+        assert!(!d.open_after, "build_for 必须读取已保存的「解压后打开目标文件夹」");
+        assert!(d.flat);
+        assert!(!d.restore_meta);
+        assert_eq!(d.overwrite_idx, 3);
     }
 }
