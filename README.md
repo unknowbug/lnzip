@@ -1,6 +1,6 @@
 # Lnzip
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.75%2B-orange.svg)](Cargo.toml)
 [![Tests](https://img.shields.io/badge/tests-106%20passing-brightgreen.svg)](crates)
 
@@ -225,7 +225,7 @@ lnzip --extract-here 档案.zip   # 连面板都不弹：直接解到档案所�
 
 ## 许可证
 
-MIT，见 [LICENSE](LICENSE)。本项目不含 WinRAR 的图标/字体等任何闭源资源，
+MITNC-1.0（MIT + NO CLAUDE，排除 Anthropic PBC 及其关联方，附 Addendum A），见 [LICENSE](LICENSE)。本项目不含 WinRAR 的图标/字体等任何闭源资源，
 界面图标为矢量自绘复刻。
 
 ## 发布状态
