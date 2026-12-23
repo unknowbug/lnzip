@@ -456,7 +456,9 @@ impl App {
                     Stroke::new(1.0, SHADOW),
                     StrokeKind::Inside,
                 );
-                clicked = w::menu_popup_compact(ui, panel, &labels, hot);
+                // 主菜单含勾选态（工具栏/状态栏/视图/分组/文件夹在前）：
+                // 必须用带 22px 勾号位 gutter 的绘制，compact 版文字从 x+6 开始会与勾号重叠
+                clicked = w::menu_popup(ui, panel, &labels, hot);
             });
 
         if let Some(i) = clicked {

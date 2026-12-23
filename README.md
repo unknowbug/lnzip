@@ -47,10 +47,10 @@ crates/
 
 ### deb 包（Deepin / Debian / Ubuntu 系）
 
-从 [Releases](https://github.com/unknowbug/lnzip/releases/latest) 下载 `lnzip_2.1.5-1_amd64.deb`：
+从 [Releases](https://github.com/unknowbug/lnzip/releases/latest) 下载 `lnzip_2.1.6-1_amd64.deb`：
 
 ```bash
-sudo dpkg -i lnzip_2.1.5-1_amd64.deb     # 缺依赖时：sudo apt -f install
+sudo dpkg -i lnzip_2.1.6-1_amd64.deb     # 缺依赖时：sudo apt -f install
 ```
 
 也可本地打包：`bash scripts/build-deb.sh` → `dist/`。
@@ -230,7 +230,7 @@ MITNC-1.0（MIT + NO CLAUDE，排除 Anthropic PBC 及其关联方，附 Addendu
 
 ## 发布状态
 
-**当前受支持版本：2.1.5。**
+**当前受支持版本：2.1.6。**
 
 2.1.0 起解压后端换成 7-Zip 官方 SDK（进程内 `lib7z.so`），界面改为系统原生窗口，
 解压路径上没有删除/搬移/暂存。
