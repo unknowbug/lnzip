@@ -1,3 +1,11 @@
+lnzip (2.1.5-1) unstable; urgency=medium
+
+  * 修复：菜单栏一个菜单都点不出来——改用系统标题栏后仍按 +TITLEBAR_H 计算
+    菜单栏矩形/弹出层锚点，点击原标题栏高度内被当成"外部点击"当场关闭菜单；
+    菜单栏/弹出层/进度遮挡层统一贴窗口内区顶部
+
+ -- lnzip <lnzip@local>  Tue, 23 Dec 2026 14:40:00 +0800
+
 lnzip (2.1.4-1) unstable; urgency=medium
 
   * 修复：右键「解压到…」/ --extract 面板不读取已保存的解压选项——

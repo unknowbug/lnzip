@@ -13,6 +13,11 @@ use lnzip_ui::widgets::{MenuItem, ToolButton};
 use crate::menus::{self, Act};
 use crate::state::{App, Dialog};
 
+/// 菜单栏矩形：主窗口使用系统标题栏（在窗口内区之外），内区顶部就是菜单栏。
+fn menu_bar_rect(full: Rect) -> Rect {
+    Rect::from_min_size(pos2(full.left(), full.top()), vec2(full.width(), MENUBAR_H))
+}
+
 impl eframe::App for App {
     /// 窗口清屏色 = 窗口底色。不设的话未被绘制覆盖的边缘会露出默认黑色，
     /// 用户看到的就是"窗口四周一圈黑".
@@ -130,7 +135,7 @@ impl App {
         }
 
         // ---- 2 菜单栏 ----
-        let mrect = Rect::from_min_size(pos2(full.left(), y), vec2(full.width(), MENUBAR_H));
+        let mrect = menu_bar_rect(full);
         let model = menus::build(self);
         let titles: Vec<&'static str> = model.iter().map(|m| m.title).collect();
         let open = w::menubar(ui, mrect, &titles, self.menu_open);
@@ -567,7 +572,9 @@ impl App {
     /// 菜单栏锚点（用于定位弹出层）
     fn menu_anchor(&self, idx: usize) -> Rect {
         let full = self.window_rect;
-        let y = full.top() + TITLEBAR_H;
+        // 系统标题栏在窗口内区之外：菜单栏从 full.top() 开始（不要加 TITLEBAR_H，
+        // 否则弹出层下移 30px，且点击菜单栏会被判成"外部点击"当场关闭菜单）。
+        let y = full.top();
         let mut x = full.left() + 4.0;
         let font = font();
         for (i, m) in self.menu_model.iter().enumerate() {
@@ -581,9 +588,7 @@ impl App {
     }
 
     fn menu_bar_rect_gap(&self, pos: egui::Pos2) -> bool {
-        let full = self.window_rect;
-        Rect::from_min_size(pos2(full.left(), full.top() + TITLEBAR_H), vec2(full.width(), MENUBAR_H))
-            .contains(pos)
+        menu_bar_rect(self.window_rect).contains(pos)
     }
 
     // ---------------------------------------------------------------
@@ -595,7 +600,7 @@ impl App {
             return;
         }
         let full = self.window_rect;
-        let y = full.top() + TITLEBAR_H + MENUBAR_H
+        let y = full.top() + MENUBAR_H
             + if self.settings.show_toolbar { TOOLBAR_H } else { 0.0 };
         let _ = y;
         // 与地址栏控件严格对齐：左边界 = 输入框左边，宽度 = 整行（含箭头）
@@ -833,11 +838,8 @@ impl App {
         let pos = pos2(full.center().x - size.x / 2.0, full.center().y - size.y / 2.0);
         let rect = Rect::from_min_size(pos, size);
 
-        // 同样只挡标题栏以下：解压/压缩进行中也要能拖窗口
-        let block = Rect::from_min_max(
-            pos2(full.left(), full.top() + lnzip_ui::theme::TITLEBAR_H),
-            full.max,
-        );
+        // 系统标题栏在窗口内区之外：遮挡层覆盖整个内区
+        let block = full;
         egui::Area::new(egui::Id::unique("progress_blocker"))
             .order(egui::Order::Foreground)
             .fade_in(false)
@@ -1099,4 +1101,18 @@ fn text_measure(text: &str, font: egui::FontId) -> f32 {
         w += if (c as u32) > 0x2E80 { font.size } else { font.size * 0.58 };
     }
     w
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menu_bar_starts_at_window_inner_top() {
+        let full = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
+        let r = menu_bar_rect(full);
+        assert_eq!(r.top(), full.top(), "系统标题栏在窗口外，菜单栏必须贴内区顶部");
+        assert_eq!(r.height(), MENUBAR_H);
+        assert!(r.contains(pos2(10.0, 10.0)), "点击菜单栏文字区域应被识别为栏内点击");
+    }
 }

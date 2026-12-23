@@ -2,7 +2,7 @@
 
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.75%2B-orange.svg)](Cargo.toml)
-[![Tests](https://img.shields.io/badge/tests-106%20passing-brightgreen.svg)](crates)
+[![Tests](https://img.shields.io/badge/tests-107%20passing-brightgreen.svg)](crates)
 
 **WinRAR 界面 1:1 复刻的归档管理器**：Rust + 自绘 Win32 classic 控件，压缩内核完全委托系统 `7z`
 （`/usr/bin/7z`）子进程**做压缩**；**解压走 7-Zip 官方 SDK**（随包分发 `lib7z.so`，
@@ -47,10 +47,10 @@ crates/
 
 ### deb 包（Deepin / Debian / Ubuntu 系）
 
-从 [Releases](https://github.com/unknowbug/lnzip/releases/latest) 下载 `lnzip_2.1.4-1_amd64.deb`：
+从 [Releases](https://github.com/unknowbug/lnzip/releases/latest) 下载 `lnzip_2.1.5-1_amd64.deb`：
 
 ```bash
-sudo dpkg -i lnzip_2.1.4-1_amd64.deb     # 缺依赖时：sudo apt -f install
+sudo dpkg -i lnzip_2.1.5-1_amd64.deb     # 缺依赖时：sudo apt -f install
 ```
 
 也可本地打包：`bash scripts/build-deb.sh` → `dist/`。
@@ -63,7 +63,7 @@ sudo dpkg -i lnzip_2.1.4-1_amd64.deb     # 缺依赖时：sudo apt -f install
 
 ```bash
 cargo build --release          # 产物 target/release/lnzip
-cargo test                     # 106 条单测
+cargo test                     # 107 条单测
 ./target/release/lnzip [路径或档案]
 bash scripts/build-deb.sh      # 打 deb → dist/
 ```
@@ -230,7 +230,7 @@ MITNC-1.0（MIT + NO CLAUDE，排除 Anthropic PBC 及其关联方，附 Addendu
 
 ## 发布状态
 
-**当前受支持版本：2.1.4。**
+**当前受支持版本：2.1.5。**
 
 2.1.0 起解压后端换成 7-Zip 官方 SDK（进程内 `lib7z.so`），界面改为系统原生窗口，
 解压路径上没有删除/搬移/暂存。
